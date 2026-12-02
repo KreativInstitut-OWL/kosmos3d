@@ -20,6 +20,7 @@
 
 <p align="center">
   <a href="docs/KOSMOS3D-Guide.pdf"><strong>Field Guide (PDF)</strong></a> ·
+  <a href="docs/KOSMOS3D-Anleitung.pdf"><strong>Anleitung (PDF, Deutsch)</strong></a> ·
   <a href="#install">Install</a> ·
   <a href="#your-first-scan">First scan</a> ·
   <a href="#getting-the-files-off-the-cameras">Files</a> ·

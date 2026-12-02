@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>KOSMOS 3D Anleitung</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="guide.css">
+<style> body { hyphens: auto; } .trouble { font-size: 8.5pt; } .trouble td { padding: 1.1mm 3mm 1.1mm 0; } .qrrow { margin-top: 3mm; } </style>
+</head>
+<body>
+
+<!-- ================= 1 TITEL ================= -->
+<section class="page cover">
+  <div class="brand">
+    <img src="img/app_icon.png" alt="">
+    <div><div class="n">KOSMOS 3D</div><div class="s">KreativInstitut.OWL</div></div>
+  </div>
+  <h1>Anleitung</h1>
+  <div class="tag">Ein Rig. Jede Perspektive.<br>Ein ganzes GoPro-Rig mit einem Handy steuern.</div>
+
+  <div class="hero">
+    <div class="t">
+      <div class="k">ANLEITUNG · VERSION 2.4</div>
+      <h2>Platz schaffen<br>für eine neue Dimension.</h2>
+      <p>Alle Kameras verbinden, identisch einstellen, gemeinsam aufnehmen und jede Datei geprüft und sauber benannt nach Hause bringen. Gemacht für Photogrammetrie und Gaussian Splatting.</p>
+    </div>
+    <div class="qrtile"><img src="img/qr-guide-de.png" alt="QR-Code"><span>SCANNEN FÜR DIESE ANLEITUNG</span></div>
+  </div>
+
+  <div class="feat">
+    <div><i>01</i><b>Verbinden</b>Alle Kameras per Bluetooth. Kein Koppeln in den Systemeinstellungen.</div>
+    <div><i>02</i><b>Abgleichen</b>Gleiche Auflösung, Linse, ISO, Verschluss und Weißabgleich auf jeder Kamera.</div>
+    <div><i>03</i><b>Aufnehmen</b>Alle Kameras gemeinsam starten und stoppen. Liveansicht und Status je Kamera.</div>
+    <div><i>04</i><b>Einsammeln</b>Import per WLAN mit Prüfsummen und eigenen Dateinamen.</div>
+  </div>
+
+  <div class="bottom">
+    <div><b>KOSMOS 3D</b> · entwickelt von Sam Wiemann für das Kreativ Institut OWL<br>Open Source · Apache 2.0 · github.com/KreativInstitut-OWL/kosmos3d</div>
+    <div style="text-align:right">Nicht mit GoPro verbunden.<br>GoPro und HERO sind Marken von GoPro, Inc.</div>
+  </div>
+</section>
+
+<!-- ================= 2 EINRICHTEN ================= -->
+<section class="page">
+  <div class="kicker">Bevor es losgeht</div>
+  <h2>Handy und Kameras einrichten</h2>
+  <p class="lead">Du brauchst ein Handy, eine oder mehrere GoPros und zehn Minuten. Alles bleibt auf deinem Handy: kein Konto, keine Cloud, außer du richtest selbst eine ein.</p>
+
+  <div class="grid2">
+    <div>
+      <h3 style="margin-top:0">Was du brauchst</h3>
+      <table>
+        <tr><th>Handy</th><td>Android 7+ mit Bluetooth LE oder iPhone mit iOS 14+. Ein iPhone mit LiDAR (12 Pro und neuere Pro-Modelle) misst zusätzlich Tiefe.</td></tr>
+        <tr><th>Kameras</th><td>GoPro HERO9 Black oder neuer. Getestet mit HERO13 Black. Gemischte Modelle funktionieren.</td></tr>
+        <tr><th>Karten</th><td>Schnelle microSD (V30 oder besser) mit genug Platz: 5,3K-Video braucht etwa 25 GB pro 28 Minuten.</td></tr>
+        <tr><th>Rig</th><td>Kameras hochkant montiert, von unten nach oben nummeriert, Handy höchstens 5 m entfernt.</td></tr>
+      </table>
+
+      <h3>App installieren</h3>
+      <p><b>Android:</b> den QR-Code <i>Android-App</i> auf der letzten Seite scannen oder das neueste Release auf GitHub öffnen und <span class="mono">kosmos3d.apk</span> antippen. Installation über den Browser erlauben. Updates werden über die alte Version installiert, Projekte bleiben erhalten.</p>
+      <p><b>iPhone:</b> per Xcode auf einem Mac installieren oder <span class="mono">kosmos3d-unsigned.ipa</span> mit deiner Apple-ID aufspielen (Sideloadly oder AltStore).</p>
+    </div>
+    <div>
+      <div class="card">
+        <h3>Berechtigungen</h3>
+        <p>Erlaube Folgendes, wenn die App fragt. Es wird gebraucht, um die Kameras zu finden und zu steuern:</p>
+        <ul>
+          <li><b>Bluetooth / Geräte in der Nähe</b>: Kameras verbinden und steuern.</li>
+          <li><b>Standort</b>: Android braucht ihn für die Bluetooth-Suche; außerdem wird dein Scan mit GPS markiert.</li>
+          <li><b>Lokales Netzwerk</b> (iPhone): Dateien über das WLAN der Kamera kopieren.</li>
+        </ul>
+        <p style="margin:0">Abfrage verpasst? <span class="tab">Einstellungen</span> → <b>Berechtigungen → Standort</b> zeigt den Stand; antippen zum Erlauben.</p>
+      </div>
+
+      <h3>Jede Kamera vorbereiten</h3>
+      <ol class="steps">
+        <li><b>Laden und Karte einlegen</b>Voller Akku und leere Karte für lange Scans.</li>
+        <li><b>Drahtlosverbindungen einschalten</b>An der Kamera: nach unten wischen → Verbindungen → Drahtlosverbindungen an.</li>
+        <li><b>Montieren und nummerieren</b>A01 unten, A02 darüber, A03 oben. Benenne die Kameras in der App genauso, dann passen Dateien und Listen zusammen.</li>
+      </ol>
+    </div>
+  </div>
+  <div class="foot"><span><b>KOSMOS 3D</b> · Anleitung</span><span>2</span></div>
+</section>
+
+<!-- ================= 3 ERSTER SCAN ================= -->
+<section class="page">
+  <div class="kicker">Schritt für Schritt</div>
+  <h2>Dein erster Scan</h2>
+  <p class="lead">Von eingeschalteten Kameras zur Aufnahme auf allen Kameras in fünf Schritten.</p>
+
+  <div class="side">
+    <div>
+      <ol class="steps">
+        <li><b>Kameras verbinden</b><span class="tab">Kameras</span> öffnen und <span class="btn">Alle verbinden</span> tippen. Jede bekannte, eingeschaltete Kamera verbindet sich; eine ausgeschaltete wird als nicht gefunden gemeldet und hält die anderen nicht auf. Eine Kamera antippen, um nur sie zu verbinden.</li>
+        <li><b>Projekt anlegen</b>Unter <span class="tab">Projekte</span> auf <span class="btn">+ Neues Projekt</span> tippen und einen Namen vergeben. Er landet in den Dateinamen, also kurz halten, zum Beispiel <span class="mono">KreativCampus</span>.</li>
+        <li><b>Voreinstellung wählen</b>Durch die Voreinstellungen wischen; die Beschreibung darunter erklärt jede. <strong>KIO</strong> ist Standard: 5,3K / 30 fps Video, Linear-Objektiv, ISO 200, Verschluss 1/480 s, 5500 K, flache Farben, keine Stabilisierung. Jeder Wert lässt sich darunter ändern.</li>
+        <li><b>Prüfen und starten</b>Die Übersicht zeigt alle Einstellungen. Beim Start schreibt die App sie per Bluetooth auf jede Kamera und liest sie zurück. Weicht eine Kamera ab, erfährst du welche und bei welcher Einstellung.</li>
+        <li><b>Aufnehmen</b>Auslöser tippen: Alle Kameras starten gemeinsam. Langsam und gleichmäßig gehen. Erneut tippen, um alle zu stoppen.</li>
+      </ol>
+
+      <div class="note"><b>Belichtung bleibt fest.</b> ISO, Verschluss und Weißabgleich werden per Bluetooth auf jeder Kamera gesetzt, damit alle Ansichten zusammenpassen. Das hilft bei der Rekonstruktion. Bei wenig Licht eine längere Verschlusszeit oder höhere ISO in der Voreinstellung wählen.</div>
+      <div class="note"><b>Lange Aufnahmen kommen in Kapiteln.</b> Eine GoPro teilt lange Videos in Dateien von etwa 11–12 GB, zum Beispiel <span class="mono">GX012800</span>, <span class="mono">GX022800</span>, <span class="mono">GX032800</span>: Kapitel 01, 02, 03 der Aufnahme 2800. Es gehen keine Bilder verloren; die meisten Programme nehmen die Kapitel einfach so.</div>
+    </div>
+    <div>
+      <div class="phone"><img src="img/home.png" alt=""></div>
+      <div class="cap">Projekte: neues Projekt starten</div>
+      <div style="height:5mm"></div>
+      <div class="phone"><img src="img/new2.png" alt=""></div>
+      <div class="cap">Voreinstellungen: wischen, lesen, anpassen</div>
+    </div>
+  </div>
+  <div class="foot"><span><b>KOSMOS 3D</b> · Anleitung</span><span>3</span></div>
+</section>
+
+<!-- ================= 4 STEUERN ================= -->
+<section class="page">
+  <div class="kicker">Während und nach dem Scan</div>
+  <h2>Jede Kamera steuern</h2>
+  <p class="lead">Die Kameraleiste oben in jedem Projektbildschirm zeigt jede verbundene Kamera mit Akkustand. Eine antippen für ihre Steuerung, oder <b>Alle Kameras</b> für das ganze Rig.</p>
+
+  <div class="side">
+    <div>
+      <h3 style="margin-top:0">Eine Kamera: ihren Chip antippen</h3>
+      <p>Live-Status: Akku, Kartenplatz, Modus, WLAN, GPS, Belichtung, Aufnahme, Überhitzung. Was eingeschaltet ist, wird hervorgehoben.</p>
+      <div class="pill-grid">
+        <div><b>Aufnahme</b>Video, Foto, Zeitraffer, Auslöser, HiLight</div>
+        <div><b>Liveansicht</b>Ausschnitt und Helligkeit prüfen</div>
+        <div><b>Kamera</b>Orten (piepen), WLAN, GPS, Uhr, umbenennen</div>
+        <div><b>Strom</b>Schlafen, ausschalten, trennen, löschen</div>
+      </div>
+
+      <h3>Das ganze Rig: „Alle Kameras“</h3>
+      <p>In der Kameraleiste und oben unter <span class="tab">Kameras</span>, sobald zwei oder mehr Kameras verbunden sind. Funktioniert während einer Sitzung und danach:</p>
+      <ul>
+        <li><b>Orten (piepen)</b>: Alle Kameras piepen und blinken. Erneut tippen zum Stoppen.</li>
+        <li><b>Aufnahme stoppen</b>: stoppt jede Kamera, die noch aufnimmt.</li>
+        <li><b>WLAN aus · GPS an / aus · Uhren stellen</b>: dasselbe für alle Kameras.</li>
+        <li><b>Alle schlafen legen</b>: Die Kameras wachen auf, sobald die App sich wieder verbindet.</li>
+        <li><b>Alle ausschalten</b>: Beim nächsten Mal von Hand einschalten.</li>
+      </ul>
+      <p>Beim Beenden einer Sitzung gibt es <b>Beenden &amp; Kameras schlafen legen</b>: stoppt alle Kameras und legt sie mit einem Tipp schlafen.</p>
+
+      <h3>Liveansicht</h3>
+      <p>Für das Bild verbindet sich das Handy mit dem eigenen WLAN der Kamera, deshalb zeigt es <b>eine Kamera gleichzeitig</b>; Kamera in der Liste wechseln. Die Bluetooth-Steuerung aller Kameras läuft dabei weiter.</p>
+    </div>
+    <div>
+      <div class="phone"><img src="img/cameras.png" alt=""></div>
+      <div class="cap">Kameras: alle verbinden, antippen zum Aufwecken</div>
+      <div style="height:5mm"></div>
+      <div class="phone"><img src="img/settings.png" alt=""></div>
+      <div class="cap">Einstellungen: Berechtigungen, Dateinamen, Voreinstellungen</div>
+    </div>
+  </div>
+  <div class="foot"><span><b>KOSMOS 3D</b> · Anleitung</span><span>4</span></div>
+</section>
+
+<!-- ================= 5 DATEIEN ================= -->
+<section class="page">
+  <div class="kicker">Nach Hause bringen</div>
+  <h2>Dateien, Namen und Hilfe</h2>
+  <p class="lead">Die Originale kommen über das WLAN jeder Kamera, denn Bluetooth ist für Video zu langsam. Jede Datei wird mit SHA-256 geprüft, bevor sie als importiert gilt.</p>
+
+  <div class="grid2">
+    <div>
+      <h3 style="margin-top:0">Import</h3>
+      <ul>
+        <li><span class="tab">Übertragungen</span> oder der Import-Knopf im Projekt kopiert die Dateien aller verbundenen Kameras, eine Kamera nach der anderen.</li>
+        <li>Abgebrochene Downloads machen dort weiter, wo sie aufgehört haben.</li>
+        <li>Eine Kopie landet in <span class="mono">DCIM/KOSMOS3D</span> (Android) oder in Fotos (iPhone), bereit für den Computer.</li>
+        <li>Karten werden nur gelöscht, wenn ihre Dateien importiert sind oder du zweimal bestätigst.</li>
+      </ul>
+    </div>
+    <div>
+      <h3 style="margin-top:0">Dateinamen</h3>
+      <p><span class="tab">Einstellungen</span> → <b>Dateinamen</b>: Variablen an- oder ausschalten oder eigenen Text eintippen. Eine Vorschau zeigt das Ergebnis.</p>
+      <table>
+        <tr><th>Variablen</th><td>project, camera, serial, date, time, original, clip, chapter, index, type</td></tr>
+        <tr><th>Standard</th><td><span class="mono">{project}_{camera}_{date}_{original}</span></td></tr>
+        <tr><th>Beispiel</th><td><span class="mono">KreativCampus_A01_2026-11-14_GX012800.MP4</span></td></tr>
+      </table>
+      <p style="margin-top:2mm">Könnte eine Vorlage zwei gleiche Namen ergeben, wird der GoPro-Originalname angehängt. So wird nichts überschrieben.</p>
+    </div>
+  </div>
+
+  <h3>Wenn etwas nicht klappt</h3>
+  <table class="trouble">
+    <tr><td>Kamera nicht gefunden</td><td>Einschalten, Drahtlosverbindungen an, in ein paar Metern Nähe halten. Unter <span class="tab">Kameras</span> antippen, um sie aufzuwecken.</td></tr>
+    <tr><td>Eine Kamera meldet eine andere Einstellung</td><td>In der Voreinstellung anpassen oder an der Kamera <i>Steuerungsmodus → Pro</i> wählen, dann neu starten.</td></tr>
+    <tr><td>Kameras nehmen nach der Sitzung noch auf</td><td><b>Alle Kameras → Aufnahme stoppen</b>.</td></tr>
+    <tr><td>Liveansicht bleibt schwarz</td><td>Verbinden mit dem Kamera-WLAN erlauben, wenn gefragt. Es lässt sich immer nur eine Kamera ansehen.</td></tr>
+    <tr><td>Kein Standort auf dem iPhone</td><td><span class="tab">Einstellungen</span> → Berechtigungen → Standort, dann „Beim Verwenden der App“ erlauben.</td></tr>
+    <tr><td>Handyspeicher voll</td><td>Weniger Kameras auf einmal importieren und Dateien vorher auf einen Computer verschieben.</td></tr>
+  </table>
+  <p style="margin-top:2mm;font-size:8.5pt;color:var(--ink-2)">Fehler und Ideen: auf GitHub ein Issue eröffnen, mit Handymodell, Kameramodellen und was du erwartet hast.</p>
+
+  <div class="qrrow">
+    <div class="qrtile"><img src="img/qr-guide-de.png" alt=""><span>ANLEITUNG</span></div>
+    <div class="qrtile"><img src="img/qr-app.png" alt=""><span>ANDROID-APP</span></div>
+    <div>
+      <h3>Weitergeben</h3>
+      <p><b style="color:var(--neon)">Anleitung</b> scannen, um dieses Dokument auf dem Handy zu öffnen. <b style="color:var(--neon)">Android-App</b> scannen, um die neueste Version zu laden.</p>
+      <p style="margin-top:3mm" class="url">github.com/KreativInstitut-OWL/kosmos3d</p>
+    </div>
+  </div>
+  <div class="foot"><span><b>KOSMOS 3D</b> · Anleitung · KreativInstitut.OWL</span><span>5</span></div>
+</section>
+
+</body>
+</html>
