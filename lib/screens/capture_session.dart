@@ -240,6 +240,8 @@ class _CaptureSessionScreenState extends State<CaptureSessionScreen>
     _pulseController.dispose();
     _flashController.dispose();
     _goPro.capture.onPhoto = null;
+    // Cameras are under manual control again after the session.
+    _goPro.capture.release();
     _orientation.stop();
     _trajectory.stopRecording();
     unawaited(_lidar.stopCapture());
@@ -346,7 +348,7 @@ class _CaptureSessionScreenState extends State<CaptureSessionScreen>
   Future<void> _endSession() async {
     if (_ending || _isPreparing) return;
     _ending = true;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showDialog<Object>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1E1E1E),
@@ -386,6 +388,13 @@ class _CaptureSessionScreenState extends State<CaptureSessionScreen>
             child: const AppText('Continue'),
           ),
           TextButton(
+            onPressed: () => Navigator.pop(ctx, 'sleep'),
+            child: const AppText(
+              'End & sleep cameras',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+          TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: AppText(
               'End Session',
@@ -397,8 +406,21 @@ class _CaptureSessionScreenState extends State<CaptureSessionScreen>
     );
 
     try {
-      if (confirmed == true && mounted) {
-        if (_goPro.capture.active) await _goPro.capture.stop();
+      if ((confirmed == true || confirmed == 'sleep') && mounted) {
+        if (_goPro.capture.active) {
+          try {
+            await _goPro.capture.stop();
+          } catch (e) {
+            // Leave anyway: the cameras stay controllable (All cameras ->
+            // Stop recording) instead of the rig staying locked.
+            _showError(e);
+          }
+        }
+        _goPro.capture.release();
+        if (confirmed == 'sleep' && _goPro.devices.any((d) => d.isConnected)) {
+          final failures = await _goPro.forAllCameras(_goPro.sleepCamera);
+          if (failures.isNotEmpty) _showError(failures.join('; '));
+        }
         await _lidar.stopCapture();
         if (_lidar.depthFrameCount > 0) await _lidar.exportPointCloud();
         await _trajectory.stopRecording();

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:http/http.dart' as http;
@@ -521,6 +522,15 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       }
       return false;
     } else if (Platform.isIOS) {
+      // Bluetooth is prompted by the BLE stack itself. Location (GPS of the
+      // scan, trajectory) is asked here once so it appears in iOS Settings.
+      try {
+        if (await Geolocator.checkPermission() == LocationPermission.denied) {
+          await Geolocator.requestPermission();
+        }
+      } catch (e) {
+        debugPrint('Location permission: $e');
+      }
       return true;
     }
     return false;
@@ -2575,6 +2585,39 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
         await refreshStatus(id);
       } catch (_) {}
     }
+    return failures;
+  }
+
+  // ─── ALL CAMERAS ───────────────────────────────────────────
+
+  /// Runs [action] on every connected camera at once. Returns "name: error"
+  /// for each camera that failed; the others are not affected.
+  Future<List<String>> forAllCameras(
+    Future<void> Function(String id) action,
+  ) async {
+    final cams = _devices.where((d) => d.isConnected).toList();
+    if (cams.isEmpty) throw StateError('No camera connected');
+    final failures = <String>[];
+    await Future.wait(
+      cams.map((c) async {
+        try {
+          await action(c.id);
+        } catch (e) {
+          failures.add('${c.displayName}: $e');
+        }
+      }),
+    );
+    notifyListeners();
+    return failures;
+  }
+
+  /// Stops recording on every camera, outside a capture session too, and
+  /// hands the rig back to manual control.
+  Future<List<String>> stopAllRecording() async {
+    final failures = await forAllCameras((id) async {
+      if (await _status(id, 10) == 1) await stopShutter(id);
+    });
+    capture.release();
     return failures;
   }
 

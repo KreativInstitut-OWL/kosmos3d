@@ -47,6 +47,20 @@ class CameraBar extends StatelessWidget {
               ),
             ),
           ),
+          if (cams.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ActionChip(
+                avatar: Icon(Icons.select_all, size: 16, color: primary),
+                label: AppText(
+                  'All cameras',
+                  style: TextStyle(fontSize: 12, color: ink),
+                ),
+                backgroundColor: primary.withValues(alpha: 0.12),
+                side: BorderSide(color: primary.withValues(alpha: 0.6)),
+                onPressed: () => showAllCamerasSheet(context),
+              ),
+            ),
           if (cams.isEmpty)
             Center(
               child: AppText(
@@ -79,6 +93,239 @@ class CameraBar extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Actions for every connected camera at once.
+Future<void> showAllCamerasSheet(BuildContext context) =>
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => const SafeArea(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: AllCamerasPanel(),
+        ),
+      ),
+    );
+
+/// Rig-wide controls: locate (beep), stop recording, Wi-Fi, GPS, clocks,
+/// sleep and power off for every connected camera. Works after a session.
+class AllCamerasPanel extends StatefulWidget {
+  const AllCamerasPanel({super.key, this.showHeader = true});
+  final bool showHeader;
+
+  @override
+  State<AllCamerasPanel> createState() => _AllCamerasPanelState();
+}
+
+class _AllCamerasPanelState extends State<AllCamerasPanel> {
+  String? _running;
+
+  Future<void> _all(
+    String label,
+    Future<List<String>> Function(GoProService) action, {
+    String? confirm,
+  }) async {
+    if (_running != null) return;
+    final goPro = context.read<GoProService>();
+    final messenger = ScaffoldMessenger.of(context);
+    if (confirm != null) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: AppText('$label?'),
+          content: AppText(confirm),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const AppText('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const AppText('OK'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() => _running = label);
+    try {
+      final failures = await action(goPro);
+      messenger.showSnackBar(
+        SnackBar(
+          content: AppText(
+            failures.isEmpty
+                ? '$label: done'
+                : '$label failed on ${failures.join('; ')}',
+          ),
+          backgroundColor: failures.isEmpty ? null : Colors.redAccent,
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: AppText(describeError(e)),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _running = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final goPro = context.watch<GoProService>();
+    final cams = goPro.devices.where((d) => d.isConnected).toList();
+    final locating =
+        cams.isNotEmpty && cams.every((c) => goPro.isLocating(c.id));
+    final recording = cams.any(
+      (c) => goPro.statusOf(c.id)[10] == 1 || c.isRecording,
+    );
+    final primary = Theme.of(context).primaryColor;
+
+    Widget button(
+      IconData icon,
+      String label,
+      VoidCallback? onTap, {
+      bool on = false,
+      Color? color,
+    }) {
+      final c = color ?? primary;
+      return SizedBox(
+        width: 104,
+        child: OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+            backgroundColor: on ? c.withValues(alpha: 0.18) : null,
+            side: BorderSide(color: c.withValues(alpha: on ? 0.8 : 0.35)),
+          ),
+          onPressed: _running == null ? onTap : null,
+          child: Column(
+            children: [
+              _running == label
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(icon, color: c),
+              const SizedBox(height: 4),
+              AppText(
+                label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final beepLabel = locating ? 'Stop beeping' : 'Locate (beep)';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (widget.showHeader) ...[
+          AppText(
+            'All cameras (${cams.length})',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 4),
+          AppText(
+            cams.map((c) => c.displayName).join(' · '),
+            style: TextStyle(color: Theme.of(context).hintColor, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+        ],
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            button(
+              locating ? Icons.notifications_off : Icons.notifications_active,
+              beepLabel,
+              () => _all(
+                beepLabel,
+                (g) => g.forAllCameras((id) => g.setLocate(id, !locating)),
+              ),
+              on: locating,
+            ),
+            button(
+              Icons.stop_circle_outlined,
+              'Stop recording',
+              () => _all('Stop recording', (g) => g.stopAllRecording()),
+              on: recording,
+              color: Colors.redAccent,
+            ),
+            button(
+              Icons.wifi_off,
+              'Wi-Fi off',
+              () => _all(
+                'Wi-Fi off',
+                (g) => g.forAllCameras((id) => g.toggleWifiAp(id, false)),
+              ),
+            ),
+            button(
+              Icons.gps_fixed,
+              'GPS on',
+              () => _all(
+                'GPS on',
+                (g) => g.forAllCameras((id) => g.setGps(id, true)),
+              ),
+            ),
+            button(
+              Icons.gps_off,
+              'GPS off',
+              () => _all(
+                'GPS off',
+                (g) => g.forAllCameras((id) => g.setGps(id, false)),
+              ),
+            ),
+            button(
+              Icons.schedule,
+              'Sync clocks',
+              () => _all(
+                'Sync clocks',
+                (g) => g.forAllCameras(g.syncCameraClock),
+              ),
+            ),
+            button(
+              Icons.bedtime_outlined,
+              'Sleep all',
+              () => _all(
+                'Sleep all',
+                (g) async {
+                  final f = await g.stopAllRecording();
+                  return f + await g.forAllCameras(g.sleepCamera);
+                },
+                confirm:
+                    'Stops any recording, then puts every camera to sleep. '
+                    'They wake up when KOSMOS connects again.',
+              ),
+            ),
+            button(
+              Icons.power_settings_new,
+              'Power off all',
+              () => _all(
+                'Power off all',
+                (g) async {
+                  final f = await g.stopAllRecording();
+                  return f + await g.forAllCameras(g.powerDown);
+                },
+                confirm:
+                    'Stops any recording, then switches every camera off. '
+                    'They must be switched on by hand again.',
+              ),
+              color: Colors.redAccent,
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -406,7 +653,9 @@ class _CameraPanelState extends State<CameraPanel> {
           button(
             recording ? Icons.stop : Icons.fiber_manual_record,
             recording ? 'Stop' : 'Shutter',
-            rigBusy
+            // Stopping always works, even while the rig is still locked as
+            // recording after an unconfirmed stop.
+            (rigBusy && !recording) || goPro.capture.busy
                 ? null
                 : () => _run(() => goPro.toggleRecording(cam.id, !recording)),
             on: recording,

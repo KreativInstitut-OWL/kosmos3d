@@ -267,6 +267,15 @@ class _DeviceManagerScreenState extends State<DeviceManagerScreen> {
                       // Room for the floating navigation bar.
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
                       children: [
+                        // ─── All connected cameras at once ───
+                        if (cameras.where((c) => c.isConnected).length > 1)
+                          const Card(
+                            margin: EdgeInsets.only(bottom: 12),
+                            child: Padding(
+                              padding: EdgeInsets.all(12),
+                              child: AllCamerasPanel(),
+                            ),
+                          ),
                         // ─── Hotspot Tethering & Wi-Fi Sync Banner (When connected cameras exist) ───
                         if (cameras.any((c) => c.isConnected))
                           Container(

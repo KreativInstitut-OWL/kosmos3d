@@ -1,4 +1,5 @@
 import '../l10n/app_text.dart';
+import 'package:geolocator/geolocator.dart';
 import '../services/file_naming.dart';
 import '../widgets/naming_editor.dart';
 import 'package:flutter/material.dart';
@@ -110,6 +111,11 @@ class SettingsScreen extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+
+            // ─── PERMISSIONS ────────────────────────────
+            _buildSectionHeader(context, 'Permissions'),
+            const LocationAccessTile(),
             const SizedBox(height: 16),
 
             // ─── DEVICE MANAGER ─────────────────────────
@@ -1695,6 +1701,95 @@ class _ServerConfigDialogState extends State<_ServerConfigDialog> {
         ),
         ElevatedButton(onPressed: _save, child: const AppText('Save')),
       ],
+    );
+  }
+}
+
+/// Location access: shows the current state; tap asks for it, or opens the
+/// app's system settings once it was refused.
+class LocationAccessTile extends StatefulWidget {
+  const LocationAccessTile({super.key});
+
+  @override
+  State<LocationAccessTile> createState() => _LocationAccessTileState();
+}
+
+class _LocationAccessTileState extends State<LocationAccessTile>
+    with WidgetsBindingObserver {
+  LocationPermission? _perm;
+  bool _service = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _check();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Re-check when coming back from the system settings.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _check();
+  }
+
+  Future<void> _check() async {
+    try {
+      final perm = await Geolocator.checkPermission();
+      final service = await Geolocator.isLocationServiceEnabled();
+      if (mounted) {
+        setState(() {
+          _perm = perm;
+          _service = service;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _tap() async {
+    try {
+      if (!_service) {
+        await Geolocator.openLocationSettings();
+      } else if (_perm == LocationPermission.denied) {
+        await Geolocator.requestPermission();
+      } else {
+        await Geolocator.openAppSettings();
+      }
+    } catch (_) {}
+    await _check();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final granted =
+        _perm == LocationPermission.whileInUse ||
+        _perm == LocationPermission.always;
+    final String text;
+    if (!_service) {
+      text = 'Location services are off - tap to open system settings';
+    } else if (granted) {
+      text = 'Allowed - GPS position and trajectory are recorded';
+    } else if (_perm == LocationPermission.denied) {
+      text = 'Not asked yet - tap to allow';
+    } else {
+      text = 'Refused - tap to open the app settings and allow it';
+    }
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          granted ? Icons.location_on : Icons.location_off,
+          color: granted && _service ? Colors.green : Colors.orange,
+        ),
+        title: const AppText('Location'),
+        subtitle: AppText(text),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: _tap,
+      ),
     );
   }
 }

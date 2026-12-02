@@ -294,6 +294,18 @@ class CaptureCoordinator extends ChangeNotifier {
     return failures;
   }
 
+  /// Hands the cameras back to manual control after a session, even when the
+  /// last stop was not confirmed by every camera (the rig would otherwise stay
+  /// locked as "recording"). Cameras can then be stopped one by one.
+  void release() {
+    if (_locked) return;
+    _timer?.cancel();
+    _generation++;
+    _active = false;
+    _timerStarted = null;
+    _state(CapturePhase.idle, 'Not synchronized');
+  }
+
   Future<void> stop() => _stopFuture ??= _stop().whenComplete(() {
     _stopFuture = null;
   });
