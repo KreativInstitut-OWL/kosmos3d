@@ -42,6 +42,10 @@ class SystemSettingsService {
   static Future<void> openWifiSettings() =>
       _channel.invokeMethod('openWifiSettings');
 
+  /// Home-screen icon: 'orbit' (default) or 'k3d'.
+  static Future<void> setLauncherIcon(String icon) =>
+      _channel.invokeMethod('setLauncherIcon', {'icon': icon});
+
   static Future<String> saveToDownloads(
     String sourcePath, {
     required String relativePath,

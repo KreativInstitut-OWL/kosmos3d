@@ -64,6 +64,15 @@ final class KosmosNative: NSObject, ARSessionDelegate {
           } else { self.joinedSSID = ssid; result(true) }
         }
       }
+    case "setLauncherIcon":
+      let name: String? = args["icon"] as? String == "k3d" ? "AppIcon-K3D" : nil
+      guard UIApplication.shared.supportsAlternateIcons else { fail(result, "Alternate icons not supported"); return }
+      if UIApplication.shared.alternateIconName == name { result(true); return }
+      UIApplication.shared.setAlternateIconName(name) { error in
+        DispatchQueue.main.async {
+          if let error = error { self.fail(result, error.localizedDescription) } else { result(true) }
+        }
+      }
     case "keepScreenOn":
       let on = (call.arguments as? [String: Any])?["on"] as? Bool ?? false
       UIApplication.shared.isIdleTimerDisabled = on

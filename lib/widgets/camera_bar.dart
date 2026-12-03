@@ -500,9 +500,12 @@ class _CameraPanelState extends State<CameraPanel> {
       Color? color,
     }) {
       final c = on ? primary : color;
-      return SizedBox(
-        width: 74,
-        height: 64,
+      // Fixed width, flexible height: two-line German labels and large
+      // system fonts must grow the button instead of spilling out of it.
+      return ConstrainedBox(
+        constraints: const BoxConstraints.tightFor(
+          width: 74,
+        ).copyWith(minHeight: 64),
         child: OutlinedButton(
           style: OutlinedButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),

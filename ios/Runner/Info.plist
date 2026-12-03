@@ -8,6 +8,8 @@
 	<string>This app needs Bluetooth to connect to and control GoPro cameras.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Record approximate capture positions and GPS accuracy for your scan.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Record approximate capture positions and GPS accuracy for your scan. KOSMOS 3D only uses your location while you use the app.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -95,5 +97,21 @@
 	<array>
 		<string>bluetooth-central</string>
 	</array>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundleAlternateIcons</key>
+		<dict>
+			<key>AppIcon-K3D</key>
+			<dict>
+				<key>CFBundleIconName</key>
+				<string>AppIcon-K3D</string>
+			</dict>
+		</dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+		</dict>
+	</dict>
 </dict>
 </plist>

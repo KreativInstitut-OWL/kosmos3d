@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/app_translations.dart';
+import '../services/system_settings_service.dart';
 
 /// Preset profile for quick camera configuration
 class CameraPreset {
@@ -51,6 +52,18 @@ class SettingsProvider extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('coverage_visualizer', value);
+  }
+
+  /// App logo and home-screen icon: 'orbit' (default) or 'k3d' (K 3D).
+  String _logo = 'orbit';
+  String get logo => _logo;
+  String get logoAsset => 'assets/brand/logo_$_logo.png';
+  Future<void> setLogo(String value) async {
+    _logo = value == 'k3d' ? 'k3d' : 'orbit';
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('logo', _logo);
+    await SystemSettingsService.setLauncherIcon(_logo);
   }
 
   bool _keepScreenOn = false;
@@ -201,6 +214,7 @@ class SettingsProvider extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
 
     _currentLanguage = prefs.getString('language') == 'de' ? 'de' : 'en';
+    _logo = prefs.getString('logo') == 'k3d' ? 'k3d' : 'orbit';
 
     // Theme mode
     final themeStr = prefs.getString('theme_mode') ?? 'system';

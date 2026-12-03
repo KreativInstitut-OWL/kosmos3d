@@ -170,7 +170,12 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
                           style: const TextStyle(color: Colors.redAccent),
                         ),
                       ),
-                    Row(
+                    // Wrap: long German labels and large fonts must not
+                    // push "Back" off screen.
+                    Wrap(
+                      spacing: 0,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ElevatedButton(
                           onPressed: last && cams == 0
@@ -542,6 +547,18 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
         );
       }
       if (!context.mounted) return;
+      final adjusted = goPro.exposureAdjustments;
+      if (adjusted.isNotEmpty) {
+        // Shown on the capture screen, which keeps the same messenger.
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 8),
+            content: AppText(
+              'Adjusted to what the camera offers: ${adjusted.join(', ')}',
+            ),
+          ),
+        );
+      }
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(

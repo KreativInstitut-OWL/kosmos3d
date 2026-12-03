@@ -1,5 +1,8 @@
 import 'l10n/app_text.dart';
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
@@ -80,11 +83,26 @@ class _StartupWrapperState extends State<_StartupWrapper> {
   }
 
   Future<void> _checkFirstLaunch() async {
+    unawaited(_askLocationOnIOS());
     final prefs = await SharedPreferences.getInstance();
     final hasSeenSetup = prefs.getBool('has_seen_setup') ?? false;
     if (!hasSeenSetup && mounted) {
       _showSetupGuide();
       await prefs.setBool('has_seen_setup', true);
+    }
+  }
+
+  /// iOS lists "Location" in the app's Settings page only after the app has
+  /// asked once. Ask at start, so GPS for scans works from the first capture
+  /// and the user can change it in Settings without hunting for it.
+  Future<void> _askLocationOnIOS() async {
+    if (!Platform.isIOS) return;
+    try {
+      if (await Geolocator.checkPermission() == LocationPermission.denied) {
+        await Geolocator.requestPermission();
+      }
+    } catch (e) {
+      debugPrint('Location request at start: $e');
     }
   }
 

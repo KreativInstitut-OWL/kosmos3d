@@ -12,16 +12,22 @@ class GlassCard extends StatelessWidget {
     this.margin = const EdgeInsets.only(bottom: 12),
   });
   @override
-  Widget build(BuildContext context) => Container(
-    margin: margin,
-    padding: padding,
-    decoration: BoxDecoration(
+  Widget build(BuildContext context) => Padding(
+    padding: margin,
+    // A Material (not a coloured box) so list tiles and buttons inside show
+    // their tap ripple and selection colour on top of the card.
+    child: Material(
       color: Theme.of(context).colorScheme.surface,
-      borderRadius: BorderRadius.circular(24),
-      border: Border.all(
-        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.07),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(
+          color: Theme.of(
+            context,
+          ).colorScheme.onSurface.withValues(alpha: 0.07),
+        ),
       ),
+      child: Padding(padding: padding, child: child),
     ),
-    child: child,
   );
 }

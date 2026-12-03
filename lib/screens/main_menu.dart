@@ -152,7 +152,7 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(14),
                   child: Image.asset(
-                    'assets/icon/app_icon.png',
+                    context.watch<SettingsProvider>().logoAsset,
                     width: 44,
                     height: 44,
                   ),
@@ -210,16 +210,21 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
                         color: AppTheme.textDark,
                         size: 24,
                       ),
-                      const Spacer(),
-                      AppText(
-                        connected == 0
-                            ? 'RIG OFFLINE'
-                            : '$connected CAMERAS CONNECTED',
-                        style: const TextStyle(
-                          color: AppTheme.textDark,
-                          fontSize: 10,
-                          letterSpacing: 1.2,
-                          fontWeight: FontWeight.w800,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: AppText(
+                          connected == 0
+                              ? 'RIG OFFLINE'
+                              : '$connected CAMERAS CONNECTED',
+                          textAlign: TextAlign.end,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppTheme.textDark,
+                            fontSize: 10,
+                            letterSpacing: 1.2,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
                     ],

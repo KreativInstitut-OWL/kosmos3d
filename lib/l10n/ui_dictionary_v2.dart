@@ -852,11 +852,28 @@ const germanV2 = <String, String>{
   'Capture': 'Aufnahme',
   'Power & storage': 'Strom & Speicher',
   'Not asked yet - tap to allow': 'Noch nicht gefragt - tippen zum Erlauben',
-  'Allowed - GPS position and trajectory are recorded': 'Erlaubt - GPS-Position und Weg werden aufgezeichnet',
-  'Refused - tap to open the app settings and allow it': 'Abgelehnt - tippen, um die App-Einstellungen zu öffnen und es zu erlauben',
-  'Location services are off - tap to open system settings': 'Ortungsdienste sind aus - tippen, um die Systemeinstellungen zu öffnen',
+  'Allowed - GPS position and trajectory are recorded':
+      'Erlaubt - GPS-Position und Weg werden aufgezeichnet',
+  'Refused - tap to open the app settings and allow it':
+      'Abgelehnt - tippen, um die App-Einstellungen zu öffnen und es zu erlauben',
+  'Location services are off - tap to open system settings':
+      'Ortungsdienste sind aus - tippen, um die Systemeinstellungen zu öffnen',
   '{name}: done': '{name}: erledigt',
   '{name} failed on {name}': '{name} fehlgeschlagen bei {name}',
-  'Stops any recording, then puts every camera to sleep. They wake up when KOSMOS connects again.': 'Stoppt jede Aufnahme und legt alle Kameras schlafen. Sie wachen auf, sobald KOSMOS sich wieder verbindet.',
-  'Stops any recording, then switches every camera off. They must be switched on by hand again.': 'Stoppt jede Aufnahme und schaltet alle Kameras aus. Sie müssen von Hand wieder eingeschaltet werden.',
+  'Stops any recording, then puts every camera to sleep. They wake up when KOSMOS connects again.':
+      'Stoppt jede Aufnahme und legt alle Kameras schlafen. Sie wachen auf, sobald KOSMOS sich wieder verbindet.',
+  'Stops any recording, then switches every camera off. They must be switched on by hand again.':
+      'Stoppt jede Aufnahme und schaltet alle Kameras aus. Sie müssen von Hand wieder eingeschaltet werden.',
+  // v2.5: logo switch, shutter fallback, preview restart
+  'K 3D logo': 'K-3D-Logo',
+  'Use the K 3D logo instead of Orbit, also as the home-screen icon':
+      'K-3D-Logo statt Orbit verwenden, auch als App-Symbol auf dem Startbildschirm',
+  'Home-screen icon changed. The launcher may take a moment to update.':
+      'App-Symbol geändert. Der Startbildschirm kann einen Moment brauchen.',
+  'Icon not changed: {e}': 'Symbol nicht geändert: {e}',
+  'Adjusted to what the camera offers: {e}':
+      'An das Kameraangebot angepasst: {e}',
+  'No picture yet, restarting stream…':
+      'Noch kein Bild, Stream wird neu gestartet…',
+  'Rejoining camera Wi-Fi': 'Kamera-WLAN wird neu verbunden',
 };

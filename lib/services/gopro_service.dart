@@ -3,6 +3,7 @@ import 'file_naming.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter/services.dart';
@@ -370,6 +371,7 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
 
   Future<void> prepareCapture(String mode, Map<String, String> settings) async {
     if (_isSyncingMedia) throw StateError('Finish importing before capture');
+    exposureAdjusted.clear();
     await stopAllPreviews();
     await capture.prepare(
       devices
@@ -1176,18 +1178,33 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
   Future<void> joinCameraWifi(String id) async {
     final credentials = await readWifiCredentials(id);
     await stopAllPreviews();
-    await _protocol(id).exchange('command', [0x17, 1, 1]);
-    var apReady = false;
-    for (var i = 0; i < 15; i++) {
-      if (await _status(id, 69) == 1) {
-        apReady = true;
-        break;
-      }
-      await Future<void>.delayed(const Duration(seconds: 1));
+    // Already on this camera's Wi-Fi (e.g. preview after import): keep it.
+    if (_devices.any((c) => c.id == id && c.isWifiConnected) &&
+        await _associateIp('10.5.5.9') &&
+        _devices.any((c) => c.id == id && c.isWifiConnected)) {
+      notifyListeners();
+      return;
     }
-    if (!apReady) throw StateError('Camera Wi-Fi did not become ready');
-    // Android sometimes times out the first request without showing its
-    // prompt (seen on HERO13 + Android 16); a second request succeeds.
+    Future<void> apOn() async {
+      await _protocol(id).exchange('command', [0x17, 1, 1]);
+      for (var i = 0; i < 15; i++) {
+        if (await _status(id, 69) == 1) return;
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      throw StateError('Camera Wi-Fi did not become ready');
+    }
+
+    await apOn();
+    // Android sometimes times out a request without showing its prompt
+    // (seen on HERO13 + Android 16), or loses the network right after
+    // binding. Retry; before the last try restart the camera's access point,
+    // which clears a camera stuck with a stale client.
+    const retryable = {
+      'WIFI_UNAVAILABLE',
+      'CANCELLED',
+      'BIND_FAILED',
+      'WIFI_FAILED',
+    };
     for (var attempt = 0; ; attempt++) {
       try {
         await SystemSettingsService.joinCameraWifi(
@@ -1196,10 +1213,23 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
         );
         break;
       } on PlatformException catch (e) {
-        if (attempt >= 1 || e.code != 'WIFI_UNAVAILABLE') rethrow;
+        if (attempt >= 2 || !retryable.contains(e.code)) rethrow;
+        debugPrint('Wi-Fi join ${attempt + 1} failed on $id: ${e.code}');
+        try {
+          await SystemSettingsService.releaseCameraWifi();
+        } catch (_) {}
+        if (attempt == 1) {
+          try {
+            await setWifiAp(id, false);
+          } catch (_) {}
+          await Future<void>.delayed(const Duration(seconds: 2));
+          await apOn();
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
       }
     }
-    for (var attempt = 0; attempt < 15; attempt++) {
+    // HERO13 can need a few seconds after association before HTTP answers.
+    for (var attempt = 0; attempt < 20; attempt++) {
       // Every direct AP has the same IP. Match its serial before trusting it.
       for (var i = 0; i < _devices.length; i++) {
         _devices[i].wifiIpAddress = null;
@@ -1445,9 +1475,7 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       throw StateError('Stop capture and transfers before opening preview.');
     }
     if (_previewCameraId != null && _previewCameraId != id) {
-      throw StateError(
-        'Close the current preview before choosing another camera.',
-      );
+      await stopAllPreviews();
     }
     final candidates = _devices.where((d) => d.id == id && d.isConnected);
     if (candidates.isEmpty) throw StateError('Camera disconnected');
@@ -1499,16 +1527,21 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     }
   }
 
+  /// Best effort: asks the previewing camera to stop and always releases the
+  /// preview. A camera we can no longer reach (Wi-Fi left, switched off)
+  /// cannot be streaming to this phone, so an unconfirmed stop must not block
+  /// Wi-Fi joins, imports, capture or the next preview.
   Future<void> stopAllPreviews() async {
-    if (_previewTransition) {
-      throw StateError('Wait for the preview connection to finish.');
+    for (var i = 0; _previewTransition && i < 40; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
     }
     final id = _previewCameraId;
-    if (id != null && !await stopLiveStream(id)) {
-      throw StateError(
-        'Preview Stop was not confirmed. Reconnect camera Wi-Fi and retry.',
-      );
+    if (id == null) return;
+    if (!await stopLiveStream(id)) {
+      debugPrint('Preview stop on $id not confirmed; released anyway');
     }
+    _previewCameraId = null;
+    notifyListeners();
   }
 
   Future<bool> setLivePreviewMode(
@@ -1900,10 +1933,23 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       // Large chapters sometimes lose the connection mid-file; each retry
       // resumes from the partial file instead of starting over.
       var ok = false;
-      for (var attempt = 0; attempt < 4 && !ok && !_cancelImport; attempt++) {
+      for (var attempt = 0; attempt < 6 && !ok && !_cancelImport; attempt++) {
         if (attempt > 0) {
           onProgress?.call(i + 1, total, 0, 'Resuming ${item.filename}');
-          await Future<void>.delayed(Duration(seconds: 2 * attempt));
+          await Future<void>.delayed(
+            Duration(seconds: 2 * attempt.clamp(1, 3)),
+          );
+        }
+        if (attempt >= 2) {
+          // Android drops the camera network when it stays silent for a
+          // while; without it every retry goes to the wrong network. Rejoin
+          // (returns at once if the camera still answers).
+          try {
+            onProgress?.call(i + 1, total, 0, 'Rejoining camera Wi-Fi');
+            await joinCameraWifi(item.cameraId);
+          } catch (e) {
+            debugPrint('Rejoin before resume failed: $e');
+          }
         }
         ok = await downloadMediaFile(
           item.ip,
@@ -2109,6 +2155,8 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
         if (e.$3[settings[e.$2]] != null) e,
     ];
     final skipped = <String>[];
+    final adjusted = <String>[];
+    exposureAdjusted[id] = adjusted;
     if (wanted.isEmpty) {
       exposureSkipped[id] = skipped;
       return;
@@ -2126,6 +2174,17 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
         skipped.add(name.replaceFirst('Target ', ''));
         continue;
       }
+      if (!offered.contains(value) && key == 145) {
+        // Shutter steps follow the frame rate (1/480 at 30 fps, 1/400 at
+        // 25 fps): take the offered time closest to the target instead of
+        // refusing to start the project.
+        final nearest = nearestShutter(settings[name]!, offered);
+        if (nearest != null) {
+          adjusted.add('Shutter ${settings[name]} → ${nearest.$1}');
+          await _writeSetting(id, key, nearest.$2);
+          continue;
+        }
+      }
       if (!offered.contains(value)) {
         final names = {for (final e in map.entries) e.value: e.key};
         throw UnsupportedError(
@@ -2141,6 +2200,40 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
 
   /// Exposure settings the camera did not offer during the last apply.
   final Map<String, List<String>> exposureSkipped = {};
+
+  /// Exposure values replaced by the closest one the camera offers, e.g.
+  /// "Shutter 1/480 → 1/400" on a camera running 25/50 fps.
+  final Map<String, List<String>> exposureAdjusted = {};
+
+  /// Human-readable list of adjustments from the last apply, per camera.
+  List<String> get exposureAdjustments => [
+    for (final e in exposureAdjusted.entries)
+      for (final a in e.value) '${nameOf(e.key)}: $a',
+  ];
+
+  /// The offered fixed shutter (label, value) closest to [wanted] on a log
+  /// scale, or null when the camera offers none (e.g. only Auto).
+  static (String, int)? nearestShutter(String wanted, List<int> offered) {
+    double? seconds(String label) {
+      final m = RegExp(r'^1/(\d+)$').firstMatch(label);
+      return m == null ? null : 1 / int.parse(m.group(1)!);
+    }
+
+    final target = seconds(wanted);
+    if (target == null) return null;
+    (String, int)? best;
+    var bestDistance = double.infinity;
+    for (final e in GoProSettings.shutter.entries) {
+      final s = seconds(e.key);
+      if (s == null || !offered.contains(e.value)) continue;
+      final d = (math.log(s) - math.log(target)).abs();
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = (e.key, e.value);
+      }
+    }
+    return best;
+  }
 
   /// Setting 171 value when the interval runs on the camera timer, else null.
   static int? _cameraTimerValue(Map<String, String> settings) {

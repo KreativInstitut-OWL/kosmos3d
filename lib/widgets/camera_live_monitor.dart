@@ -137,6 +137,8 @@ class _CameraLiveMonitorState extends State<CameraLiveMonitor>
       }
       final channel = MethodChannel('kosmos/preview/$viewId');
       var polling = false;
+      var waitingSince = DateTime.now();
+      var restarts = 0;
       _poll = Timer.periodic(const Duration(milliseconds: 750), (_) async {
         if (polling || !mounted) return;
         polling = true;
@@ -145,6 +147,23 @@ class _CameraLiveMonitorState extends State<CameraLiveMonitor>
             'status',
           );
           if (!mounted) return;
+          final firstFrame = result?['firstFrame'] == true;
+          // The decoder needs the stream's program tables, which the camera
+          // sends only when the stream starts. If the receiver missed them
+          // (late socket, packet loss), restart the stream on the camera.
+          if (!firstFrame &&
+              restarts < 2 &&
+              DateTime.now().difference(waitingSince).inSeconds >= 8) {
+            restarts++;
+            waitingSince = DateTime.now();
+            setState(() => _status = 'No picture yet, restarting stream…');
+            try {
+              await _service!.startLiveStream(id);
+            } catch (e) {
+              debugPrint('Preview restart failed: $e');
+            }
+            return;
+          }
           setState(() {
             _live = result?['firstFrame'] == true && result?['playing'] == true;
             _status = result?['error'] != null

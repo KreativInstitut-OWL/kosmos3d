@@ -86,6 +86,45 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 4,
+                    ),
+                    secondary: ClipRRect(
+                      borderRadius: BorderRadius.circular(7),
+                      child: Image.asset(
+                        settings.logoAsset,
+                        width: 26,
+                        height: 26,
+                      ),
+                    ),
+                    title: const AppText(
+                      'K 3D logo',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const AppText(
+                      'Use the K 3D logo instead of Orbit, also as the home-screen icon',
+                    ),
+                    value: settings.logo == 'k3d',
+                    onChanged: (on) async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      try {
+                        await settings.setLogo(on ? 'k3d' : 'orbit');
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: AppText(
+                              'Home-screen icon changed. The launcher may take a moment to update.',
+                            ),
+                          ),
+                        );
+                      } catch (e) {
+                        messenger.showSnackBar(
+                          SnackBar(content: AppText('Icon not changed: $e')),
+                        );
+                      }
+                    },
+                  ),
                   ListTile(
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 16,

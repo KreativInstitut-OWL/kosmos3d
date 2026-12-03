@@ -47,6 +47,23 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "releaseCameraWifi" -> { cameraWifi.release(); result.success(true) }
+                "setLauncherIcon" -> {
+                    // Enable one launcher alias, disable the other. DONT_KILL_APP
+                    // keeps KOSMOS running; the launcher refreshes the icon.
+                    try {
+                        val k3d = call.argument<String>("icon") == "k3d"
+                        val pm = packageManager
+                        fun set(alias: String, on: Boolean) = pm.setComponentEnabledSetting(
+                            android.content.ComponentName(this, "$packageName.$alias"),
+                            if (on) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                            else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            android.content.pm.PackageManager.DONT_KILL_APP)
+                        // Enable the new one first so a launcher entry always exists.
+                        set(if (k3d) "LauncherK3D" else "LauncherOrbit", true)
+                        set(if (k3d) "LauncherOrbit" else "LauncherK3D", false)
+                        result.success(true)
+                    } catch (e: Exception) { result.error("ICON", e.message, null) }
+                }
                 "openWifiSettings" -> {
                     try {
                         startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
