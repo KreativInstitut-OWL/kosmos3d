@@ -26,6 +26,7 @@ import 'package:kosmos3d/services/rig_geometry_service.dart';
 import 'package:kosmos3d/services/lidar_service.dart';
 import 'package:kosmos3d/widgets/camera_bar.dart';
 import 'package:kosmos3d/widgets/camera_live_monitor.dart';
+import 'package:kosmos3d/widgets/gopro_media_transfer_dialog.dart';
 
 class _Rig extends GoProService {
   _Rig(int n)
@@ -134,6 +135,7 @@ void main() {
       ('rig settings', const RigSettingsScreen()),
       ('qr config', const QrConfigScreen()),
       ('camera networks', const CameraNetworksScreen()),
+      ('import', const Scaffold(body: GoProMediaTransferDialog())),
     ]) {
       testWidgets('$name, $language', (t) async {
         await _pump(t, screen, cameras: 3, language: language);

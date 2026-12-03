@@ -14,6 +14,7 @@ import '../models/scan_project.dart';
 import '../models/capture_point.dart';
 import '../providers/settings_provider.dart';
 import '../services/gopro_service.dart';
+import '../services/rig_sets.dart';
 import '../services/capture_coordinator.dart';
 import '../services/project_service.dart';
 import '../services/trajectory_service.dart';
@@ -86,8 +87,11 @@ class _CaptureSessionScreenState extends State<CaptureSessionScreen>
 
     _sessionCaptureCount = _project.captureCount;
     _sessionTimer.start();
+    // Session times let the import take only this project's files.
+    unawaited(_sessionMark('open'));
 
-    _uiTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    _uiTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (t.tick % 120 == 0) unawaited(_sessionMark('alive'));
       if (mounted) setState(() {});
     });
 
@@ -206,6 +210,11 @@ class _CaptureSessionScreenState extends State<CaptureSessionScreen>
     }
   }
 
+  Future<void> _sessionMark(String type) async => appendSessionMark(
+    await _projects.getProjectCapturesPath(_project.id),
+    type,
+  );
+
   void _showError(Object error) {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -236,6 +245,7 @@ class _CaptureSessionScreenState extends State<CaptureSessionScreen>
     unawaited(SystemSettingsService.stopCaptureService());
     unawaited(SystemSettingsService.keepScreenOn(false));
     _uiTimer?.cancel();
+    unawaited(_sessionMark('close'));
     _sessionTimer.stop();
     _pulseController.dispose();
     _flashController.dispose();

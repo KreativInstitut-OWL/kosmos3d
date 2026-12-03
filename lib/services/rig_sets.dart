@@ -215,7 +215,7 @@ Future<List<({DateTime start, DateTime end})>> projectRunWindows(
   final log = File(
     '${Directory(capturesDirectory).parent.path}/shutter_events.jsonl',
   );
-  if (!await log.exists()) return [];
+  if (!await log.exists()) return _sessionWindows(capturesDirectory);
   final events = <RigEvent>[];
   for (final line in await log.readAsLines()) {
     try {
@@ -228,8 +228,8 @@ Future<List<({DateTime start, DateTime end})>> projectRunWindows(
       }
     } catch (_) {}
   }
+  final windows = await _sessionWindows(capturesDirectory);
   final result = pairPhotosByTime(events, const []);
-  final windows = <({DateTime start, DateTime end})>[];
   for (var r = 0; r <= (result.sets.isEmpty ? -1 : result.sets.last.run); r++) {
     final times = result.sets.where((s) => s.run == r).map((s) => s.event);
     if (times.isEmpty) continue;
@@ -240,6 +240,63 @@ Future<List<({DateTime start, DateTime end})>> projectRunWindows(
       end: times.last.add(const Duration(minutes: 2)),
     ));
   }
+  return windows;
+}
+
+/// Marks in sessions.jsonl next to the captures folder: when a capture
+/// session was open ('open', 'alive' every few minutes, 'close'). Video files
+/// carry the time recording ended, so shutter events alone miss them; the
+/// session brackets every recording made from the app.
+Future<void> appendSessionMark(String capturesDirectory, String type) async {
+  try {
+    await File(
+      '${Directory(capturesDirectory).parent.path}/sessions.jsonl',
+    ).writeAsString(
+      '${jsonEncode({'type': type, 'utc': DateTime.now().toUtc().toIso8601String()})}\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  } catch (_) {}
+}
+
+/// Session windows with 5 min margins. A session without 'close' (app
+/// killed) ends at its last 'alive' mark.
+Future<List<({DateTime start, DateTime end})>> _sessionWindows(
+  String capturesDirectory,
+) async {
+  final file = File(
+    '${Directory(capturesDirectory).parent.path}/sessions.jsonl',
+  );
+  if (!await file.exists()) return [];
+  const margin = Duration(minutes: 5);
+  final windows = <({DateTime start, DateTime end})>[];
+  DateTime? open, last;
+  void close() {
+    if (open != null) {
+      windows.add((start: open!.subtract(margin), end: last!.add(margin)));
+    }
+    open = null;
+  }
+
+  for (final line in await file.readAsLines()) {
+    try {
+      final json = jsonDecode(line) as Map<String, dynamic>;
+      final time = DateTime.tryParse('${json['utc']}');
+      if (time == null) continue;
+      final t = wallClock(time);
+      switch (json['type']) {
+        case 'open':
+          close();
+          open = t;
+          last = t;
+        case 'alive' || 'close':
+          if (open == null) continue;
+          last = t;
+          if (json['type'] == 'close') close();
+      }
+    } catch (_) {}
+  }
+  close();
   return windows;
 }
 

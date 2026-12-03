@@ -589,6 +589,10 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
                 r.advertisementData.serviceUuids.contains(Guid('fea6'));
             if (deviceName.isNotEmpty && isGoPro) {
               _seenInScan.add(r.device.remoteId.str);
+              // Always keep the handle from the latest advertisement: iOS
+              // can only connect to a peripheral seen in this app session,
+              // and a remembered camera's stored handle may be stale.
+              _bleDevices[r.device.remoteId.str] = r.device;
               final existing = _devices.any(
                 (d) => d.id == r.device.remoteId.str,
               );
@@ -2800,24 +2804,46 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
   /// Scans first and skips cameras that are not advertising: a connect to a
   /// camera that is switched off stalls Bluetooth for the connected ones.
   Future<List<String>> connectAll() async {
-    final failures = <String>[];
-    final waiting = _devices.where((d) => !d.isConnected).toList();
-    if (waiting.isEmpty) return failures;
-    if (_isMobilePlatform) await scan();
-    for (final camera in waiting) {
-      if (_isMobilePlatform && !_seenInScan.contains(camera.id)) {
-        failures.add(
-          '${camera.displayName}: not found. Switch it on or bring it closer.',
-        );
-        continue;
+    var waiting = _devices.where((d) => !d.isConnected).toList();
+    if (waiting.isEmpty) return const [];
+    final errors = <String, String>{};
+    // Two rounds: sleeping cameras advertise slowly and are often missed by
+    // the first scan, and Android's first GATT connect after a scan fails
+    // now and then (status 133). The second round rescans and retries only
+    // the cameras still missing.
+    for (var round = 0; round < 2 && waiting.isNotEmpty; round++) {
+      if (_isMobilePlatform) {
+        // A scan already running (e.g. started when Cameras opened) is
+        // waited for; then scan fresh so every camera is seen just now.
+        await scan();
+        if (round == 0 && waiting.any((c) => !_seenInScan.contains(c.id))) {
+          await scan();
+        }
       }
-      try {
-        await connectToDevice(camera.id);
-      } catch (e) {
-        failures.add('${camera.displayName}: $e');
+      for (final camera in waiting) {
+        if (_devices.any((d) => d.id == camera.id && d.isConnected)) continue;
+        if (_isMobilePlatform && !_seenInScan.contains(camera.id)) {
+          errors[camera.id] =
+              '${camera.displayName}: not found. Switch it on or bring it closer.';
+          continue;
+        }
+        try {
+          await connectToDevice(camera.id);
+          if (!_devices.any((d) => d.id == camera.id && d.isConnected)) {
+            throw StateError('did not connect');
+          }
+          errors.remove(camera.id);
+        } catch (e) {
+          errors[camera.id] = '${camera.displayName}: $e';
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+        }
       }
+      waiting = _devices.where((d) => !d.isConnected).toList();
     }
-    return failures;
+    return [
+      for (final camera in waiting)
+        errors[camera.id] ?? '${camera.displayName}: not connected',
+    ];
   }
 
   // ─── LEGACY COMPAT ────────────────────────────────────────

@@ -50,6 +50,12 @@ class _DeviceManagerScreenState extends State<DeviceManagerScreen> {
           context,
         ).showSnackBar(SnackBar(content: AppText(failures.join('\n'))));
       }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: AppText('Connect all: $e')));
+      }
     } finally {
       if (mounted) setState(() => _connectingAll = false);
     }
@@ -398,7 +404,7 @@ class _DeviceManagerScreenState extends State<DeviceManagerScreen> {
                             ),
                           ),
 
-                        if (cameras.where((c) => !c.isConnected).length > 1)
+                        if (cameras.any((c) => !c.isConnected))
                           Padding(
                             padding: const EdgeInsets.only(bottom: 12),
                             child: FilledButton.icon(

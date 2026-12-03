@@ -876,4 +876,15 @@ const germanV2 = <String, String>{
   'No picture yet, restarting stream…':
       'Noch kein Bild, Stream wird neu gestartet…',
   'Rejoining camera Wi-Fi': 'Kamera-WLAN wird neu verbunden',
+  // v2.5: project-only import
+  'Only files from this project': 'Nur Dateien aus diesem Projekt',
+  'No project yet: every file on the cameras is imported.':
+      'Noch kein Projekt: Alle Dateien auf den Kameras werden importiert.',
+  'Off: every file on the camera cards is imported, also old ones.':
+      'Aus: Alle Dateien auf den Speicherkarten werden importiert, auch alte.',
+  "Files recorded between the project's start and last change.":
+      'Dateien, die zwischen Projektbeginn und letzter Änderung aufgenommen wurden.',
+  "Files recorded while this project's capture was open. Older files on the cards stay there.":
+      'Dateien, die während der Aufnahme dieses Projekts entstanden sind. Ältere Dateien bleiben auf den Karten.',
+  'Import files of {name}': 'Dateien von {name} importieren',
 };

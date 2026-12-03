@@ -2,6 +2,7 @@ import 'dart:io';
 import '../services/rig_geometry_service.dart';
 import '../services/file_naming.dart';
 import '../services/project_service.dart';
+import '../models/scan_project.dart';
 import '../l10n/app_text.dart';
 import 'package:flutter/material.dart';
 import '../services/rig_sets.dart';
@@ -71,6 +72,7 @@ class _GoProMediaTransferDialogState extends State<GoProMediaTransferDialog> {
 
   String get _namingProject {
     if (_projectName != null) return _projectName!;
+    if (_onlyProject && _scope != null) return _scope!.name;
     final fromPath = _projectFromPath();
     if (fromPath != null) return fromPath;
     final projects = [...context.read<ProjectService>().projects]
@@ -151,18 +153,83 @@ class _GoProMediaTransferDialogState extends State<GoProMediaTransferDialog> {
     }
   }
 
-  /// Capture windows of the project this dialog imports into (empty for
-  /// loose imports or projects without a shutter log).
+  /// Capture windows of the project whose files are imported (empty when
+  /// importing everything or when the project has no recorded times).
   List<({DateTime start, DateTime end})> _windows = [];
 
+  /// Import only the files recorded during [_scope]'s capture sessions.
+  bool _onlyProject = true;
+  ScanProject? _scope;
+
+  /// True when the windows come from the project's dates instead of its
+  /// session/shutter log (projects made before 2.5).
+  bool _byDates = false;
+
+  ScanProject? _projectById(String? id) => id == null
+      ? null
+      : context
+            .read<ProjectService>()
+            .projects
+            .where((p) => p.id == id)
+            .firstOrNull;
+
   Future<void> _loadWindows() async {
-    final captures = widget.projectCapturesPath;
-    if (captures == null) return;
-    final windows = await projectRunWindows(captures);
-    if (mounted) setState(() => _windows = windows);
+    final path = widget.projectCapturesPath;
+    final fromPath = path == null
+        ? null
+        : _projectById(
+            RegExp(r'kosmos3d_projects/([^/]+)').firstMatch(path)?.group(1),
+          );
+    if (_scope == null) {
+      final projects = [...context.read<ProjectService>().projects]
+        ..sort((a, b) => b.lastModifiedAt.compareTo(a.lastModifiedAt));
+      _scope = fromPath ?? projects.firstOrNull;
+    }
+    final project = _scope;
+    if (project == null) {
+      if (mounted) setState(() => _windows = []);
+      return;
+    }
+    final captures = await context
+        .read<ProjectService>()
+        .getProjectCapturesPath(project.id);
+    var windows = await projectRunWindows(captures);
+    var byDates = false;
+    if (windows.isEmpty) {
+      // Older projects have no session log: use the project's dates.
+      byDates = true;
+      windows = [
+        (
+          start: project.createdAt.subtract(const Duration(minutes: 5)),
+          end: project.lastModifiedAt.add(const Duration(minutes: 30)),
+        ),
+      ];
+    }
+    if (mounted && identical(project, _scope)) {
+      setState(() {
+        _windows = windows;
+        _byDates = byDates;
+      });
+    }
   }
 
-  Future<void> _importAll({bool everything = false}) async {
+  /// Windows the next import or browse filters by (empty = everything).
+  List<({DateTime start, DateTime end})> get _activeWindows =>
+      _onlyProject && _scope != null ? _windows : const [];
+
+  /// Destination: the dialog's project, else the scoped project, else the
+  /// loose download folder.
+  Future<String> _destination() async {
+    if (widget.projectCapturesPath != null) return widget.projectCapturesPath!;
+    final scope = _scope;
+    if (_onlyProject && scope != null) {
+      return context.read<ProjectService>().getProjectCapturesPath(scope.id);
+    }
+    final root = await getApplicationDocumentsDirectory();
+    return '${root.path}/kosmos3d_downloads';
+  }
+
+  Future<void> _importAll() async {
     if (_loading || _transferring) return;
     final service = context.read<GoProService>();
     setState(() {
@@ -170,12 +237,8 @@ class _GoProMediaTransferDialogState extends State<GoProMediaTransferDialog> {
       _progress = 0;
     });
     try {
-      final root = await getApplicationDocumentsDirectory();
-      final target =
-          widget.projectCapturesPath ?? '${root.path}/kosmos3d_downloads';
-      final windows = everything
-          ? const <({DateTime start, DateTime end})>[]
-          : _windows;
+      final target = await _destination();
+      final windows = _activeWindows;
       final report = await service.importAllConnectedCameras(
         target,
         saveToGallery: _gallery,
@@ -231,8 +294,8 @@ class _GoProMediaTransferDialogState extends State<GoProMediaTransferDialog> {
         _selected.clear();
         _selected.addAll([
           for (var i = 0; i < items.length; i++)
-            if (_windows.isEmpty ||
-                inRunWindows(items[i].modifiedTime, _windows))
+            if (_activeWindows.isEmpty ||
+                inRunWindows(items[i].modifiedTime, _activeWindows))
               i,
         ]);
         _status = items.isEmpty
@@ -255,9 +318,7 @@ class _GoProMediaTransferDialogState extends State<GoProMediaTransferDialog> {
       _progress = 0;
     });
     try {
-      final documents = await getApplicationDocumentsDirectory();
-      final target =
-          widget.projectCapturesPath ?? '${documents.path}/kosmos3d_downloads';
+      final target = await _destination();
       final count = await service.transferMediaItems(
         items,
         targetCapturesDirectory: target,
@@ -292,6 +353,70 @@ class _GoProMediaTransferDialogState extends State<GoProMediaTransferDialog> {
     }
   }
 
+  /// "Only this project" switch, with a project picker when the dialog was
+  /// not opened from a project.
+  Widget _projectScope(bool busy) {
+    final projects = [...context.watch<ProjectService>().projects]
+      ..sort((a, b) => b.lastModifiedAt.compareTo(a.lastModifiedAt));
+    final fixed = widget.projectCapturesPath != null;
+    final scope = _scope;
+    final hint = Theme.of(context).hintColor;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _onlyProject && scope != null,
+          onChanged: busy || scope == null
+              ? null
+              : (v) => setState(() {
+                  _onlyProject = v;
+                  _items = [];
+                  _selected.clear();
+                }),
+          title: const AppText('Only files from this project'),
+          subtitle: AppText(
+            scope == null
+                ? 'No project yet: every file on the cameras is imported.'
+                : !_onlyProject
+                ? 'Off: every file on the camera cards is imported, also old ones.'
+                : _byDates
+                ? 'Files recorded between the project\'s start and last change.'
+                : 'Files recorded while this project\'s capture was open. Older files on the cards stay there.',
+            style: TextStyle(fontSize: 12, color: hint),
+          ),
+        ),
+        if (_onlyProject && !fixed && projects.isNotEmpty)
+          DropdownButtonFormField<String>(
+            initialValue: scope?.id,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Project',
+              isDense: true,
+            ),
+            items: [
+              for (final p in projects)
+                DropdownMenuItem(
+                  value: p.id,
+                  child: AppText(p.name, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: busy
+                ? null
+                : (id) {
+                    setState(() {
+                      _scope = _projectById(id);
+                      _windows = [];
+                      _items = [];
+                      _selected.clear();
+                    });
+                    _loadWindows();
+                  },
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy = _loading || _transferring;
@@ -324,215 +449,240 @@ class _GoProMediaTransferDialogState extends State<GoProMediaTransferDialog> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 110),
-                  child: SingleChildScrollView(
-                    child: AppText(
-                      _status,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-                if (_transferring)
-                  TextButton(
-                    onPressed: context.read<GoProService>().cancelImport,
-                    child: const AppText('Cancel import'),
-                  ),
-                if (!busy && _target != null)
-                  TextButton.icon(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => MediaLibraryScreen(
-                          folder: Directory(_target!),
-                          title: 'Imported files',
-                        ),
-                      ),
-                    ),
-                    icon: const Icon(Icons.photo_library_outlined),
-                    label: const AppText('View files'),
-                  ),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: busy || cameras.isEmpty ? null : _importAll,
-                  icon: const Icon(Icons.download_for_offline),
-                  label: AppText(
-                    _windows.isNotEmpty
-                        ? 'Import this project\'s files'
-                        : cameras.length == 1
-                        ? 'Import all files from 1 camera'
-                        : 'Import all files from ${cameras.length} cameras',
-                  ),
-                ),
-                if (_windows.isNotEmpty)
-                  TextButton(
-                    onPressed: busy || cameras.isEmpty
-                        ? null
-                        : () => _importAll(everything: true),
-                    child: const AppText('Import everything on the cards'),
-                  ),
-                const AppText(
-                  'Cameras transfer one at a time. Approve each Wi-Fi connection when asked.',
-                ),
-                if (cameras.isNotEmpty)
-                  Wrap(
-                    children: cameras
-                        .map(
-                          (camera) => TextButton.icon(
-                            onPressed: busy
-                                ? null
-                                : () => _credentials(camera.id),
-                            icon: const Icon(Icons.key),
-                            label: AppText('${camera.name} Wi-Fi'),
+                // Everything between the title and the import button
+                // scrolls, so small phones and large fonts never overflow.
+                Expanded(
+                  child: ListView(
+                    padding: EdgeInsets.zero,
+                    children: [
+                      const SizedBox(height: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 110),
+                        child: SingleChildScrollView(
+                          child: AppText(
+                            _status,
+                            style: TextStyle(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
+                            ),
                           ),
-                        )
-                        .toList(),
-                  ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: busy
-                            ? null
-                            : () async {
-                                try {
-                                  await SystemSettingsService.openWifiSettings();
-                                } catch (e) {
-                                  if (mounted) setState(() => _status = '$e');
-                                }
-                              },
-                        icon: const Icon(Icons.wifi),
-                        label: const AppText('Wi-Fi settings'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: busy ? null : _fetch,
-                        child: const AppText('Browse files'),
-                      ),
-                    ),
-                  ],
-                ),
-                if (busy)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: LinearProgressIndicator(
-                      value: _loading ? null : _progress,
-                    ),
-                  ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const AppText('Also copy to Photos / Gallery'),
-                  subtitle: const AppText(
-                    'Originals always remain in the app.',
-                  ),
-                  value: _gallery,
-                  onChanged: busy ? null : (v) => setState(() => _gallery = v!),
-                ),
-                if (_gallery && _projectFromPath() == null)
-                  Builder(
-                    builder: (context) {
-                      final names = {
-                        for (final p
-                            in context.watch<ProjectService>().projects)
-                          p.name,
-                        'KOSMOS3D',
-                      }.toList();
-                      return DropdownButtonFormField<String>(
-                        initialValue: names.contains(_namingProject)
-                            ? _namingProject
-                            : names.first,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Project name in file names',
-                          isDense: true,
                         ),
-                        items: [
-                          for (final n in names)
-                            DropdownMenuItem(value: n, child: AppText(n)),
+                      ),
+                      if (_transferring)
+                        TextButton(
+                          onPressed: context.read<GoProService>().cancelImport,
+                          child: const AppText('Cancel import'),
+                        ),
+                      if (!busy && _target != null)
+                        TextButton.icon(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => MediaLibraryScreen(
+                                folder: Directory(_target!),
+                                title: 'Imported files',
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.photo_library_outlined),
+                          label: const AppText('View files'),
+                        ),
+                      const SizedBox(height: 8),
+                      _projectScope(busy),
+                      const SizedBox(height: 8),
+                      FilledButton.icon(
+                        onPressed:
+                            busy ||
+                                cameras.isEmpty ||
+                                (_onlyProject &&
+                                    _scope != null &&
+                                    _windows.isEmpty)
+                            ? null
+                            : _importAll,
+                        icon: const Icon(Icons.download_for_offline),
+                        label: AppText(
+                          _activeWindows.isNotEmpty
+                              ? 'Import files of {name}'.replaceFirst(
+                                  '{name}',
+                                  _scope!.name,
+                                )
+                              : cameras.length == 1
+                              ? 'Import all files from 1 camera'
+                              : 'Import all files from ${cameras.length} cameras',
+                        ),
+                      ),
+                      const AppText(
+                        'Cameras transfer one at a time. Approve each Wi-Fi connection when asked.',
+                      ),
+                      if (cameras.isNotEmpty)
+                        Wrap(
+                          children: cameras
+                              .map(
+                                (camera) => TextButton.icon(
+                                  onPressed: busy
+                                      ? null
+                                      : () => _credentials(camera.id),
+                                  icon: const Icon(Icons.key),
+                                  label: AppText('${camera.name} Wi-Fi'),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: busy
+                                  ? null
+                                  : () async {
+                                      try {
+                                        await SystemSettingsService.openWifiSettings();
+                                      } catch (e) {
+                                        if (mounted) {
+                                          setState(() => _status = '$e');
+                                        }
+                                      }
+                                    },
+                              icon: const Icon(Icons.wifi),
+                              label: const AppText('Wi-Fi settings'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: busy ? null : _fetch,
+                              child: const AppText('Browse files'),
+                            ),
+                          ),
                         ],
+                      ),
+                      if (busy)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          child: LinearProgressIndicator(
+                            value: _loading ? null : _progress,
+                          ),
+                        ),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const AppText('Also copy to Photos / Gallery'),
+                        subtitle: const AppText(
+                          'Originals always remain in the app.',
+                        ),
+                        value: _gallery,
                         onChanged: busy
                             ? null
-                            : (v) => setState(() => _projectName = v),
-                      );
-                    },
-                  ),
-                if (_gallery)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: AppText(
-                      'Gallery files are named by the template in Settings > File naming, e.g. ${applyNamingTemplate(context.watch<RigGeometryService>().namingTemplate, NamingValues(project: _namingProject, camera: 'Cam', serial: '2114', original: 'GX012800.MP4', recorded: DateTime.now(), index: 1))}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Theme.of(context).hintColor,
+                            : (v) => setState(() => _gallery = v!),
                       ),
-                    ),
-                  ),
-                if (_items.isNotEmpty)
-                  Row(
-                    children: [
-                      AppText('${_selected.length} selected'),
-                      const Spacer(),
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => setState(() {
-                                if (_selected.length == _items.length) {
-                                  _selected.clear();
-                                } else {
-                                  _selected.addAll(
-                                    List.generate(_items.length, (i) => i),
-                                  );
-                                }
-                              }),
-                        child: AppText(
-                          _selected.length == _items.length
-                              ? 'Deselect all'
-                              : 'Select all',
-                        ),
-                      ),
-                    ],
-                  ),
-                Expanded(
-                  child: _items.isEmpty
-                      ? const Center(
-                          child: Icon(Icons.sd_storage_outlined, size: 48),
-                        )
-                      : ListView.builder(
-                          itemCount: _items.length,
-                          itemBuilder: (_, i) {
-                            final item = _items[i];
-                            return CheckboxListTile(
-                              value: _selected.contains(i),
+                      if (_gallery &&
+                          _projectFromPath() == null &&
+                          !(_onlyProject && _scope != null))
+                        Builder(
+                          builder: (context) {
+                            final names = {
+                              for (final p
+                                  in context.watch<ProjectService>().projects)
+                                p.name,
+                              'KOSMOS3D',
+                            }.toList();
+                            return DropdownButtonFormField<String>(
+                              initialValue: names.contains(_namingProject)
+                                  ? _namingProject
+                                  : names.first,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Project name in file names',
+                                isDense: true,
+                              ),
+                              items: [
+                                for (final n in names)
+                                  DropdownMenuItem(value: n, child: AppText(n)),
+                              ],
                               onChanged: busy
                                   ? null
-                                  : (v) => setState(() {
-                                      if (v!) {
-                                        _selected.add(i);
-                                      } else {
-                                        _selected.remove(i);
-                                      }
-                                    }),
-                              title: AppText(
-                                item.filename,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: AppText(
-                                '${item.cameraName} · ${item.formattedSize}',
-                              ),
-                              secondary: Icon(
-                                item.isVideo
-                                    ? Icons.videocam_outlined
-                                    : Icons.image_outlined,
-                              ),
+                                  : (v) => setState(() => _projectName = v),
                             );
                           },
                         ),
+                      if (_gallery)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: AppText(
+                            'Gallery files are named by the template in Settings > File naming, e.g. ${applyNamingTemplate(context.watch<RigGeometryService>().namingTemplate, NamingValues(project: _namingProject, camera: 'Cam', serial: '2114', original: 'GX012800.MP4', recorded: DateTime.now(), index: 1))}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Theme.of(context).hintColor,
+                            ),
+                          ),
+                        ),
+                      if (_items.isNotEmpty)
+                        Row(
+                          children: [
+                            AppText('${_selected.length} selected'),
+                            const Spacer(),
+                            TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(() {
+                                      if (_selected.length == _items.length) {
+                                        _selected.clear();
+                                      } else {
+                                        _selected.addAll(
+                                          List.generate(
+                                            _items.length,
+                                            (i) => i,
+                                          ),
+                                        );
+                                      }
+                                    }),
+                              child: AppText(
+                                _selected.length == _items.length
+                                    ? 'Deselect all'
+                                    : 'Select all',
+                              ),
+                            ),
+                          ],
+                        ),
+                      if (_items.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 24),
+                          child: Icon(Icons.sd_storage_outlined, size: 48),
+                        )
+                      else
+                        for (var i = 0; i < _items.length; i++)
+                          Builder(
+                            builder: (_) {
+                              final item = _items[i];
+                              return CheckboxListTile(
+                                value: _selected.contains(i),
+                                onChanged: busy
+                                    ? null
+                                    : (v) => setState(() {
+                                        if (v!) {
+                                          _selected.add(i);
+                                        } else {
+                                          _selected.remove(i);
+                                        }
+                                      }),
+                                title: AppText(
+                                  item.filename,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: AppText(
+                                  '${item.cameraName} · ${item.formattedSize}',
+                                ),
+                                secondary: Icon(
+                                  item.isVideo
+                                      ? Icons.videocam_outlined
+                                      : Icons.image_outlined,
+                                ),
+                              );
+                            },
+                          ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
