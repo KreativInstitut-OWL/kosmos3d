@@ -887,4 +887,23 @@ const germanV2 = <String, String>{
   "Files recorded while this project's capture was open. Older files on the cards stay there.":
       'Dateien, die während der Aufnahme dieses Projekts entstanden sind. Ältere Dateien bleiben auf den Karten.',
   'Import files of {name}': 'Dateien von {name} importieren',
+  // v2.6: light metering, video unlock
+  'Measure light with camera auto': 'Licht mit Kamera-Automatik messen',
+  'Measure with which camera?': 'Mit welcher Kamera messen?',
+  '{name}: test photo in auto mode, then reading its exposure…':
+      '{name}: Testfoto in Automatik, Belichtung wird gelesen…',
+  'Measured light': 'Gemessenes Licht',
+  'Camera auto: {e}': 'Kamera-Automatik: {e}',
+  'Locked for all cameras: {e}': 'Fest für alle Kameras: {e}',
+  'Photo mode: ISO is fixed, the cameras still choose the shutter.':
+      'Fotomodus: ISO ist fest, die Verschlusszeit wählen die Kameras weiter selbst.',
+  'Outside ISO 100-6400: the scan will be darker or brighter than the test photo. Change the shutter or the light.':
+      'Außerhalb von ISO 100-6400: Der Scan wird dunkler oder heller als das Testfoto. Verschlusszeit oder Licht ändern.',
+  'White balance (fixed)': 'Weißabgleich (fest)',
+  'Daylight 5500K, overcast 6500K, indoor LED 4000K, warm light 3200K.':
+      'Tageslicht 5500K, bewölkt 6500K, LED innen 4000K, warmes Licht 3200K.',
+  'Use for all cameras': 'Für alle Kameras übernehmen',
+  'Light not measured: {e}': 'Licht nicht gemessen: {e}',
+  'Connect a camera first.': 'Zuerst eine Kamera verbinden.',
+  '{name} cannot record {e}': '{name} kann {e} nicht aufnehmen',
 };

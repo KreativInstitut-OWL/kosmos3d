@@ -6,6 +6,8 @@ import '../providers/settings_provider.dart';
 import '../services/gopro_service.dart';
 import '../services/capture_coordinator.dart';
 import '../services/capture_options.dart';
+import '../services/exposure_meter.dart';
+import '../services/system_settings_service.dart';
 import '../models/scan_project.dart';
 import '../services/project_service.dart';
 
@@ -82,6 +84,158 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
     }
 
     notify ? setState(apply) : apply();
+  }
+
+  bool _metering = false;
+
+  /// Auto before the scan, fixed during it: one camera takes a photo in auto
+  /// exposure, its ISO x time is converted to the scan's shutter and locked
+  /// (ISO min = max) for every camera.
+  Future<void> _meter(BuildContext context) async {
+    final goPro = context.read<GoProService>();
+    final messenger = ScaffoldMessenger.of(context);
+    final cams = goPro.devices.where((d) => d.isConnected).toList();
+    if (cams.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(content: AppText('Connect a camera first.')),
+      );
+      return;
+    }
+    var id = cams.first.id;
+    if (cams.length > 1) {
+      final picked = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const AppText('Measure with which camera?'),
+          children: [
+            for (final c in cams)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, c.id),
+                child: AppText(c.displayName),
+              ),
+          ],
+        ),
+      );
+      if (picked == null) return;
+      id = picked;
+    }
+    setState(() => _metering = true);
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 20),
+        content: AppText(
+          '{name}: test photo in auto mode, then reading its exposure…'
+              .replaceFirst('{name}', goPro.nameOf(id)),
+        ),
+      ),
+    );
+    try {
+      final result = await goPro.meterExposure(id);
+      messenger.hideCurrentSnackBar();
+      if (!context.mounted) return;
+      final lock = LockedExposure.fromAuto(
+        result.exposure,
+        video: _video,
+        shutter: _s['Target Shutter'],
+        fps: int.tryParse(_s['FPS'] ?? '') ?? 30,
+        shutterSteps: CaptureOptions.shutter,
+      );
+      const balances = [
+        '2300K', '2800K', '3200K', '4000K', '4500K', //
+        '5000K', '5500K', '6000K', '6500K',
+      ];
+      var wb = balances.contains(_s['Target White Balance'])
+          ? _s['Target White Balance']!
+          : '5500K';
+      final apply = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const AppText('Measured light'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.network(
+                      result.thumbnailUrl,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  AppText('Camera auto: ${lock.autoText}'),
+                  const SizedBox(height: 4),
+                  AppText(
+                    'Locked for all cameras: ISO ${lock.iso}'
+                    '${lock.shutter == null ? '' : ', ${lock.shutter}'}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  if (lock.shutter == null)
+                    const AppText(
+                      'Photo mode: ISO is fixed, the cameras still choose the shutter.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  if (lock.clipped)
+                    const AppText(
+                      'Outside ISO 100-6400: the scan will be darker or brighter than the test photo. Change the shutter or the light.',
+                      style: TextStyle(fontSize: 12, color: Colors.orange),
+                    ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: wb,
+                    decoration: const InputDecoration(
+                      labelText: 'White balance (fixed)',
+                      isDense: true,
+                    ),
+                    items: [
+                      for (final b in balances)
+                        DropdownMenuItem(value: b, child: AppText(b)),
+                    ],
+                    onChanged: (v) => setLocal(() => wb = v ?? wb),
+                  ),
+                  const SizedBox(height: 6),
+                  const AppText(
+                    'Daylight 5500K, overcast 6500K, indoor LED 4000K, warm light 3200K.',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const AppText('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const AppText('Use for all cameras'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (apply == true && mounted) {
+        setState(() {
+          _s['Target ISO Min'] = lock.iso;
+          _s['Target ISO'] = lock.iso;
+          if (lock.shutter != null) _s['Target Shutter'] = lock.shutter!;
+          _s['Target White Balance'] = wb;
+          _s['Target EV'] = '0';
+          _presetName = null;
+        });
+      }
+    } catch (e) {
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: AppText('Light not measured: ${describeError(e)}')),
+      );
+    } finally {
+      // Give the phone its normal network back.
+      SystemSettingsService.releaseCameraWifi().catchError((_) {});
+      if (mounted) setState(() => _metering = false);
+    }
   }
 
   void _set(String key, String value) => setState(() {
@@ -384,6 +538,20 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
   ];
 
   List<Widget> _exposureRows(BuildContext context) => [
+    Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: OutlinedButton.icon(
+        onPressed: _metering ? null : () => _meter(context),
+        icon: _metering
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.wb_sunny_outlined, size: 18),
+        label: const AppText('Measure light with camera auto'),
+      ),
+    ),
     _row('ISO min', 'Target ISO Min', CaptureOptions.iso, keepCamera),
     _row('ISO max', 'Target ISO', CaptureOptions.iso, keepCamera),
     _row('Shutter', 'Target Shutter', CaptureOptions.shutter, keepCamera),

@@ -19,6 +19,7 @@ import 'capture_coordinator.dart';
 import 'system_settings_service.dart';
 import 'media_inventory.dart';
 import 'gopro_setting_catalog.dart';
+import 'exposure_meter.dart';
 
 /// Open GoPro BLE Protocol UUIDs
 class GoProUuids {
@@ -959,6 +960,57 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
   }) async {
     await _selectMode(id, 16);
     await setPhotoFormat(id, photoFormat);
+  }
+
+  /// Light metering before a scan: the camera takes one photo in auto
+  /// exposure, the app reads the ISO and exposure time it chose from the
+  /// photo's EXIF (first 256 KB over the camera Wi-Fi). Returns them with a
+  /// thumbnail URL of the shot (valid while the phone is on this camera's
+  /// Wi-Fi). The test photo stays on the card; project imports skip it
+  /// because it was taken before the capture session opened.
+  Future<({AutoExposure exposure, String thumbnailUrl})> meterExposure(
+    String id,
+  ) async {
+    if (capture.active || capture.busy || _isSyncingMedia) {
+      throw StateError('Stop capture and transfers first');
+    }
+    await stopAllPreviews();
+    // Standard output: no SuperPhoto/HDR processing hiding the exposure.
+    await setPhotoMode(id, photoFormat: 'Standard');
+    try {
+      await _applyExposure(id, {
+        'Target ISO Min': '100',
+        'Target ISO': '3200',
+        'Target EV': '0',
+      });
+    } catch (e) {
+      debugPrint('Auto exposure range not set on $id: $e');
+    }
+    await triggerShutter(id);
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    await _waitIdle(id);
+    await joinCameraWifi(id);
+    const ip = '10.5.5.9';
+    final media = await getLastCapturedMedia(ip);
+    if (media == null || !media['filename']!.toUpperCase().endsWith('.JPG')) {
+      throw StateError('The test photo was not found on the camera');
+    }
+    final response = await http
+        .get(Uri.parse(media['url']!), headers: {'Range': 'bytes=0-262143'})
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200 && response.statusCode != 206) {
+      throw HttpException('Test photo returned HTTP ${response.statusCode}');
+    }
+    final exposure = readExifExposure(response.bodyBytes);
+    if (exposure == null) {
+      throw StateError('The test photo has no exposure data (EXIF)');
+    }
+    return (
+      exposure: exposure,
+      thumbnailUrl: Uri.http('$ip:8080', '/gopro/media/thumbnail', {
+        'path': '${media['directory']}/${media['filename']}',
+      }).toString(),
+    );
   }
 
   Future<void> setVideoMode(String id) => _selectMode(id, 12);
@@ -2077,10 +2129,28 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
         final candidates =
             GoProSettings.resolutionCandidates[res] ??
             (throw ArgumentError('Resolution $res'));
-        final supported = await _capabilities(id, 2);
-        final value =
-            candidates.where(supported.contains).firstOrNull ??
-            (throw UnsupportedError('Camera $id cannot record $res'));
+        var supported = await _capabilities(id, 2);
+        if (!candidates.any(supported.contains)) {
+          // The camera limits resolutions by its current state (battery or
+          // "standard quality" video mode, Easy controls, high frame rate,
+          // another aspect ratio, a Max Lens Mod). Reset those, then ask
+          // again instead of failing a rig where the other cameras work.
+          await _unlockVideoResolution(id, res, settings['FPS']);
+          supported = await _capabilities(id, 2);
+        }
+        final value = candidates.where(supported.contains).firstOrNull;
+        if (value == null) {
+          final names = {
+            for (final s in goProSettingCatalog.where((s) => s.id == 2))
+              ...s.values,
+          };
+          throw UnsupportedError(
+            '${nameOf(id)} cannot record $res in its current mode. '
+            'It offers: ${supported.map((v) => names[v] ?? '$v').join(', ')}. '
+            'On the camera check Video mode (Highest quality), Controls '
+            '(Pro) and Max Lens Mod (off).',
+          );
+        }
         await _writeSetting(id, 2, value);
       }
       if (settings['FPS'] != null) {
@@ -2146,6 +2216,45 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
         );
       }
       await _writeSetting(id, key, value);
+    }
+  }
+
+  /// Puts a camera into the state in which it offers its full resolutions:
+  /// Pro controls, highest-quality video mode, no Max Lens Mod, the aspect
+  /// ratio of [resolution] and a frame rate that allows it. Each step runs
+  /// only when the camera offers that value; refusals are ignored (the
+  /// following capability query tells what worked).
+  Future<void> _unlockVideoResolution(
+    String id,
+    String resolution,
+    String? fps,
+  ) async {
+    final aspect = resolution.contains('4:3')
+        ? 0
+        : resolution.contains('8:7')
+        ? 3
+        : 1;
+    final wantedFps = GoProSettings.fps[fps] ?? GoProSettings.fps['30']!;
+    final steps = <(int, int)>[
+      (175, 1), // Control mode: Pro
+      (180, 0), // System video mode: Highest quality
+      (186, 0), // Easy video mode: Highest quality (Easy controls only)
+      (190, 0), // Max Lens Mod: off
+      (108, aspect), // Video aspect ratio
+      (232, aspect), // Video framing (HERO13)
+      (3, wantedFps), // Frame rate (HERO12 and older)
+      (234, wantedFps), // Frame rate (HERO13)
+    ];
+    for (final (key, value) in steps) {
+      try {
+        // One query per ID: a camera may reject a query naming an ID it
+        // does not know (234 on HERO12, 108 on HERO11, ...).
+        final offered = (await _capabilityMap(id, [key]))[key];
+        if (offered?.contains(value) != true) continue;
+        await _writeSetting(id, key, value);
+      } catch (e) {
+        debugPrint('Unlock $key=$value on $id: $e');
+      }
     }
   }
 

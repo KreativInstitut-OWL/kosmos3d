@@ -13,7 +13,7 @@ library;
 const keepCamera = 'Camera preset';
 
 /// Set by the build: --dart-define=APP_VERSION=... --dart-define=APP_BUILD=...
-const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.5.0');
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.6.0');
 const appBuild = String.fromEnvironment('APP_BUILD', defaultValue: 'dev');
 
 class CaptureOptions {
