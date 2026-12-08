@@ -2082,6 +2082,9 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
   }) async {
     _validateSettings(settings);
     final photo = captureMode == 'photo';
+    // Pro controls always: Easy controls hide fixed ISO/shutter/white balance
+    // and limit resolutions and frame rates.
+    await _ensureProControls(id);
     if (photo) {
       await setPhotoFormat(
         id,
@@ -2216,6 +2219,17 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
         );
       }
       await _writeSetting(id, key, value);
+    }
+  }
+
+  /// Control mode (175) to Pro where the camera has it (HERO11 and newer).
+  /// Best effort: a camera without the setting simply keeps its mode.
+  Future<void> _ensureProControls(String id) async {
+    try {
+      final offered = (await _capabilityMap(id, [175]))[175];
+      if (offered?.contains(1) == true) await _writeSetting(id, 175, 1);
+    } catch (e) {
+      debugPrint('Pro controls on $id: $e');
     }
   }
 
