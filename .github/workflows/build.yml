@@ -86,7 +86,10 @@ jobs:
             --notes "Android: open this page on the phone, tap kosmos3d.apk and install. Commit ${GITHUB_SHA::7}." \
             --target "$GITHUB_SHA" --latest
 
+  # iOS is built and tested on a Mac for now. Here only on demand:
+  # Actions > Build > Run workflow.
   ios:
+    if: github.event_name == 'workflow_dispatch'
     needs: [test, android]
     runs-on: macos-latest
     steps:

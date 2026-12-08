@@ -79,7 +79,7 @@ Updates install over the old version and keep your projects. Every change on `ma
 App Store and TestFlight builds are planned. Until then you have two routes:
 
 - **With a Mac:** open `ios/Runner.xcworkspace` in Xcode, choose your team under *Signing & Capabilities*, connect the iPhone and press Run. Details in [ios/BUILD.md](ios/BUILD.md).
-- **Without a Mac:** download `kosmos3d-unsigned.ipa` from [the latest release](../../releases/latest). Install it with [Sideloadly](https://sideloadly.io/) or AltStore using your Apple ID. See [ios/BUILD.md](ios/BUILD.md).
+- **Without a Mac:** run the [Build workflow](../../actions/workflows/build.yml) by hand (Run workflow): it then also builds `kosmos3d-unsigned.ipa` (download it from the run). Install it with [Sideloadly](https://sideloadly.io/) or AltStore using your Apple ID. See [ios/BUILD.md](ios/BUILD.md).
 
 Allow **Bluetooth**, **Local Network** and **Location** when asked.
 
@@ -191,7 +191,7 @@ Project layout:
 | `lib/services/cloud_storage_service.dart` | S3-compatible uploads (SigV4) |
 | `lib/l10n/` | English and German text |
 | `server/` | Windows / Python receiver |
-| `.github/workflows/build.yml` | Tests, signed Android release, unsigned iOS build |
+| `.github/workflows/build.yml` | Tests, signed Android release, unsigned iOS build (manual runs only) |
 
 ### Adding another camera or Bluetooth device
 
@@ -199,7 +199,7 @@ Implement `CameraServiceInterface` (connect, trigger, stop, apply settings) for 
 
 ## Releases
 
-Every push to `main` runs the [Build workflow](../../actions/workflows/build.yml): analyze, tests, a signed APK published as a GitHub release, and an unsigned iOS build. Pull requests run the same checks without publishing.
+Every push to `main` runs the [Build workflow](../../actions/workflows/build.yml): analyze, tests, a signed APK published as a GitHub release. The unsigned iOS build runs only when the workflow is started by hand (Actions > Build > Run workflow). Pull requests run the same checks without publishing.
 
 Android only installs an update if it is signed with the same key as the version on the phone. The workflow reads that key from four repository secrets (*Settings → Secrets and variables → Actions*):
 
