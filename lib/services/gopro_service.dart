@@ -969,7 +969,7 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
   /// thumbnail URL of the shot (valid while the phone is on this camera's
   /// Wi-Fi). The test photo stays on the card; project imports skip it
   /// because it was taken before the capture session opened.
-  Future<({AutoExposure exposure, String thumbnailUrl})> meterExposure(
+  Future<({AutoExposure exposure, Uint8List? thumbnail})> meterExposure(
     String id,
   ) async {
     if (capture.active || capture.busy || _isSyncingMedia) {
@@ -1006,12 +1006,24 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     if (exposure == null) {
       throw StateError('The test photo has no exposure data (EXIF)');
     }
-    return (
-      exposure: exposure,
-      thumbnailUrl: Uri.http('$ip:8080', '/gopro/media/thumbnail', {
-        'path': '${media['directory']}/${media['filename']}',
-      }).toString(),
-    );
+    // Preview over the same connection as the EXIF read (an image widget
+    // would go over the phone's normal network and not reach the camera).
+    Uint8List? thumbnail;
+    try {
+      final t = await http
+          .get(
+            Uri.http('$ip:8080', '/gopro/media/thumbnail', {
+              'path': '${media['directory']}/${media['filename']}',
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (t.statusCode == 200 && t.bodyBytes.isNotEmpty) {
+        thumbnail = t.bodyBytes;
+      }
+    } catch (e) {
+      debugPrint('Test photo preview not loaded: $e');
+    }
+    return (exposure: exposure, thumbnail: thumbnail);
   }
 
   Future<void> setVideoMode(String id) => _selectMode(id, 12);

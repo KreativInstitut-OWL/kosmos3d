@@ -162,13 +162,14 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.network(
-                      result.thumbnailUrl,
-                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  if (result.thumbnail != null)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.memory(
+                        result.thumbnail!,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      ),
                     ),
-                  ),
                   const SizedBox(height: 12),
                   AppText('Camera auto: ${lock.autoText}'),
                   const SizedBox(height: 4),
