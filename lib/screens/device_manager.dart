@@ -1,3 +1,4 @@
+import 'project_flow.dart';
 import '../l10n/app_text.dart';
 import 'rig_settings_screen.dart';
 import 'rig_control_screen.dart';
@@ -418,6 +419,21 @@ class _DeviceManagerScreenState extends State<DeviceManagerScreen> {
                                   '${cameras.where((c) => !c.isConnected).length}',
                                 ),
                               ),
+                            ),
+                          ),
+                        if (cameras.any((c) => c.isConnected))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: OutlinedButton.icon(
+                              onPressed: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      const ProjectFlowScreen(rigOnly: true),
+                                ),
+                              ),
+                              icon: const Icon(Icons.tune),
+                              label: const AppText('Settings for all cameras'),
                             ),
                           ),
                         for (final cam in cameras)

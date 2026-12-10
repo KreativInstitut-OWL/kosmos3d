@@ -18,10 +18,15 @@ import '../widgets/gaussian_labs_qr.dart';
 /// New project / project settings on one page: name, cameras, preset, capture
 /// settings (sent and verified over Bluetooth) and exposure (Labs QR).
 class ProjectFlowScreen extends StatefulWidget {
-  const ProjectFlowScreen({super.key, this.project});
+  const ProjectFlowScreen({super.key, this.project, this.rigOnly = false});
 
   /// Set to change an existing project's settings instead of creating one.
   final ScanProject? project;
+
+  /// Camera tab: set up all cameras before any project exists. No name
+  /// step; the settings go to every connected camera and become the
+  /// defaults for the next new project.
+  final bool rigOnly;
 
   @override
   State<ProjectFlowScreen> createState() => _ProjectFlowScreenState();
@@ -256,10 +261,14 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
     final settings = context.watch<SettingsProvider>();
     final goPro = context.watch<GoProService>();
     final cams = goPro.devices.where((d) => d.isConnected).length;
-    const lastStep = 2;
+    final rigOnly = widget.rigOnly;
+    final lastStep = rigOnly ? 1 : 2;
+    // An existing project can be saved without cameras: its settings are
+    // sent when its session opens with cameras connected.
+    final saveOnly = widget.project != null && cams == 0;
 
     void next() {
-      if (_step == 0 && _nameController.text.trim().isEmpty) {
+      if (!rigOnly && _step == 0 && _nameController.text.trim().isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: AppText('Please enter a project name.')),
         );
@@ -267,6 +276,10 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
       }
       if (_step < lastStep) {
         setState(() => _step++);
+      } else if (rigOnly) {
+        _applyToRig(context);
+      } else if (saveOnly) {
+        _saveOnly(context);
       } else {
         _start(context);
       }
@@ -277,7 +290,9 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: AppText(
-            widget.project == null
+            rigOnly
+                ? 'Settings for all cameras'
+                : widget.project == null
                 ? settings.translate('new_project')
                 : 'Project settings',
           ),
@@ -287,7 +302,7 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
           child: Stepper(
             currentStep: _step,
             onStepTapped: (i) {
-              if (i == 0 || _nameController.text.trim().isNotEmpty) {
+              if (rigOnly || i == 0 || _nameController.text.trim().isNotEmpty) {
                 setState(() => _step = i);
               }
             },
@@ -332,14 +347,18 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ElevatedButton(
-                          onPressed: last && cams == 0
+                          onPressed: last && cams == 0 && !saveOnly
                               ? null
                               : details.onStepContinue,
                           child: AppText(
                             !last
                                 ? settings.translate('next')
+                                : saveOnly
+                                ? 'Save settings'
                                 : cams == 0
                                 ? 'Connect a camera first'
+                                : rigOnly
+                                ? 'Apply to all cameras'
                                 : widget.project == null
                                 ? settings.translate('start_capture')
                                 : 'Save and continue',
@@ -358,34 +377,35 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
               );
             },
             steps: [
-              Step(
-                title: AppText(settings.translate('project_name')),
-                subtitle: AppText(
-                  cams == 0
-                      ? 'No camera connected'
-                      : '$cams camera${cams == 1 ? '' : 's'} connected',
-                ),
-                isActive: _step >= 0,
-                content: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TextField(
-                      controller: _nameController,
-                      decoration: InputDecoration(
-                        labelText: settings.translate('enter_project_name'),
-                        border: const OutlineInputBorder(),
-                        hintText: 'e.g. Living Room Scan',
+              if (!rigOnly)
+                Step(
+                  title: AppText(settings.translate('project_name')),
+                  subtitle: AppText(
+                    cams == 0
+                        ? 'No camera connected'
+                        : '$cams camera${cams == 1 ? '' : 's'} connected',
+                  ),
+                  isActive: _step >= 0,
+                  content: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextField(
+                        controller: _nameController,
+                        decoration: InputDecoration(
+                          labelText: settings.translate('enter_project_name'),
+                          border: const OutlineInputBorder(),
+                          hintText: 'e.g. Living Room Scan',
+                        ),
                       ),
-                    ),
-                    _header('Cameras'),
-                    const CameraBar(),
-                  ],
+                      _header('Cameras'),
+                      const CameraBar(),
+                    ],
+                  ),
                 ),
-              ),
               Step(
                 title: AppText(settings.translate('camera_settings')),
                 subtitle: AppText(_presetName ?? 'Custom'),
-                isActive: _step >= 1,
+                isActive: _step >= (rigOnly ? 0 : 1),
                 content: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -429,11 +449,12 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
               ),
               Step(
                 title: AppText(settings.translate('summary')),
-                isActive: _step >= 2,
+                isActive: _step >= lastStep,
                 content: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _summary(Icons.folder, 'Project', _nameController.text),
+                    if (!rigOnly)
+                      _summary(Icons.folder, 'Project', _nameController.text),
                     _summary(Icons.tune, 'Preset', _presetName ?? 'Custom'),
                     _summary(
                       _video ? Icons.videocam : Icons.photo_camera,
@@ -446,7 +467,11 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
                     _summary(Icons.linked_camera, 'Cameras', '$cams connected'),
                     const SizedBox(height: 4),
                     AppText(
-                      'Start sends every setting to all cameras over Bluetooth and reads it back.',
+                      saveOnly
+                          ? 'No camera connected: the settings are saved and sent to the cameras when you open the project with cameras connected.'
+                          : rigOnly
+                          ? 'Sends every setting to all cameras over Bluetooth and reads it back. New projects start with these settings.'
+                          : 'Start sends every setting to all cameras over Bluetooth and reads it back.',
                       style: TextStyle(color: context.ink(0.54), fontSize: 12),
                     ),
                   ],
@@ -676,6 +701,64 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
     if (_s['Guidance'] != null) c['Guidance'] = _s['Guidance']!;
     if (_presetName != null) c['Preset'] = _presetName!;
     return c;
+  }
+
+  /// Camera tab: send the settings to every connected camera and keep them
+  /// as the defaults for the next project.
+  Future<void> _applyToRig(BuildContext context) async {
+    if (_isStarting) return;
+    setState(() {
+      _isStarting = true;
+      _startError = null;
+    });
+    final goPro = context.read<GoProService>();
+    final provider = context.read<SettingsProvider>();
+    final cameraSettings = _cameraSettings();
+    try {
+      await goPro.prepareCapture(_mode, cameraSettings);
+      await provider.setDefaultSettings(cameraSettings);
+      if (!context.mounted) return;
+      final adjusted = goPro.exposureAdjustments;
+      final cams = goPro.devices.where((d) => d.isConnected).length;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 6),
+          content: AppText(
+            adjusted.isEmpty
+                ? 'Applied to {n} cameras. New projects start with these settings.'
+                      .replaceAll('{n}', '$cams')
+                : 'Applied to {n} cameras. Adjusted to what the camera offers: {a}'
+                      .replaceAll('{n}', '$cams')
+                      .replaceAll('{a}', adjusted.join(', ')),
+          ),
+        ),
+      );
+      Navigator.pop(context);
+    } catch (e) {
+      debugPrint('Apply to rig failed: $e');
+      if (mounted) {
+        setState(() {
+          _startError = describeError(e);
+          _isStarting = false;
+        });
+      }
+    }
+  }
+
+  /// Existing project, no camera connected: save only.
+  Future<void> _saveOnly(BuildContext context) async {
+    final name = _nameController.text.trim();
+    final existing = widget.project!;
+    existing
+      ..name = name.isEmpty ? existing.name : name
+      ..captureMode = _mode
+      ..cameraSettings = _cameraSettings();
+    await context.read<ProjectService>().updateProject(existing);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: AppText('Settings saved.')));
+    Navigator.pop(context);
   }
 
   Future<void> _start(BuildContext context) async {

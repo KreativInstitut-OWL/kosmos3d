@@ -436,6 +436,70 @@ class _CameraPanelState extends State<CameraPanel> {
     if (name != null) await goPro.renameCamera(cam.id, name);
   }
 
+  /// Tries every resolution x frame rate, exposure and photo setting on
+  /// this camera and shows which work.
+  Future<void> _checkSettings(GoProService goPro, String id) async {
+    if (!await _confirm(
+      'Check all settings?',
+      'The camera tries every resolution, frame rate, exposure and photo setting (a few minutes). Its settings change; starting a project sets them again.',
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    final progress = ValueNotifier<(int, int)>((0, 1));
+    final nav = Navigator.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        title: const AppText('Checking settings'),
+        content: ValueListenableBuilder<(int, int)>(
+          valueListenable: progress,
+          builder: (_, p, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LinearProgressIndicator(value: p.$1 / p.$2),
+              const SizedBox(height: 8),
+              Text('${p.$1} / ${p.$2}'),
+            ],
+          ),
+        ),
+      ),
+    );
+    List<String> lines;
+    try {
+      lines = await goPro.checkSettings(
+        id,
+        onProgress: (d, t) => progress.value = (d, t),
+      );
+    } catch (e) {
+      lines = ['Check failed: $e'];
+    }
+    nav.pop();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const AppText('Settings check'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              lines.join('\n'),
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const AppText('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<bool> _confirm(String title, String text) async =>
       await showDialog<bool>(
         context: context,
@@ -715,6 +779,11 @@ class _CameraPanelState extends State<CameraPanel> {
             Icons.tune,
             'All settings',
             () => open(const RigSettingsScreen()),
+          ),
+          button(
+            Icons.fact_check_outlined,
+            'Check settings',
+            rigBusy ? null : () => _checkSettings(goPro, cam.id),
           ),
         ]),
         group('Power & storage', [

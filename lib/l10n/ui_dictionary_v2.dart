@@ -906,4 +906,23 @@ const germanV2 = <String, String>{
   'Light not measured: {e}': 'Licht nicht gemessen: {e}',
   'Connect a camera first.': 'Zuerst eine Kamera verbinden.',
   '{name} cannot record {e}': '{name} kann {e} nicht aufnehmen',
+  // v2.7: settings from the camera tab, save without cameras
+  'Settings for all cameras': 'Einstellungen für alle Kameras',
+  'Save settings': 'Einstellungen speichern',
+  'Apply to all cameras': 'Auf alle Kameras anwenden',
+  'No camera connected: the settings are saved and sent to the cameras when you open the project with cameras connected.':
+      'Keine Kamera verbunden: Die Einstellungen werden gespeichert und an die Kameras gesendet, sobald du das Projekt mit verbundenen Kameras öffnest.',
+  'Sends every setting to all cameras over Bluetooth and reads it back. New projects start with these settings.':
+      'Sendet jede Einstellung per Bluetooth an alle Kameras und liest sie zurück. Neue Projekte starten mit diesen Einstellungen.',
+  'Applied to {n} cameras. New projects start with these settings.':
+      'Auf {n} Kameras angewendet. Neue Projekte starten mit diesen Einstellungen.',
+  'Applied to {n} cameras. Adjusted to what the camera offers: {a}':
+      'Auf {n} Kameras angewendet. An die Kamera angepasst: {a}',
+  'Settings saved.': 'Einstellungen gespeichert.',
+  'Check settings': 'Einstellungen prüfen',
+  'Check all settings?': 'Alle Einstellungen prüfen?',
+  'The camera tries every resolution, frame rate, exposure and photo setting (a few minutes). Its settings change; starting a project sets them again.': 'Die Kamera probiert jede Auflösung, Bildrate, Belichtung und Fotoeinstellung durch (einige Minuten). Ihre Einstellungen ändern sich; ein Projektstart setzt sie wieder.',
+  'Checking settings': 'Einstellungen werden geprüft',
+  'Settings check': 'Einstellungsprüfung',
+  'Close': 'Schließen',
 };

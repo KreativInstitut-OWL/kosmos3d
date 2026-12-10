@@ -20,6 +20,7 @@ import 'system_settings_service.dart';
 import 'media_inventory.dart';
 import 'gopro_setting_catalog.dart';
 import 'exposure_meter.dart';
+import 'capture_options.dart';
 
 /// Open GoPro BLE Protocol UUIDs
 class GoProUuids {
@@ -2095,17 +2096,23 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       // single-photo preset but without 0.
       final timerValue = _cameraTimerValue(settings);
       final capabilities = await _capabilityMap(id, [171, 172, 97, 177]);
-      for (final key in [97, 177]) {
-        if (capabilities[key]?.contains(0) == true) {
+      // "Off" for timer, night photo and camera interval: best effort. Right
+      // after a mode change a HERO13 can list 172=0 and still refuse it;
+      // the app paces the photos itself, so this must not stop a project.
+      Future<void> off(int key) async {
+        if (capabilities[key]?.contains(0) != true) return;
+        try {
           await _writeSetting(id, key, 0);
+        } catch (e) {
+          debugPrint('Setting $key off on $id: $e');
         }
       }
+
+      await off(97);
+      await off(177);
       if (timerValue == null) {
-        for (final key in [171, 172]) {
-          if (capabilities[key]?.contains(0) == true) {
-            await _writeSetting(id, key, 0);
-          }
-        }
+        await off(171);
+        await off(172);
       } else {
         if (capabilities[171]?.contains(timerValue) != true) {
           throw UnsupportedError(
@@ -2138,7 +2145,7 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
           // "standard quality" video mode, Easy controls, high frame rate,
           // another aspect ratio, a Max Lens Mod). Reset those, then ask
           // again instead of failing a rig where the other cameras work.
-          await _unlockVideoResolution(id, res, settings['FPS']);
+          await _unlockVideoResolution(id, res, candidates, settings['FPS']);
           supported = await _capabilities(id, 2);
         }
         final value = candidates.where(supported.contains).firstOrNull;
@@ -2148,10 +2155,9 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
               ...s.values,
           };
           throw UnsupportedError(
-            '${nameOf(id)} cannot record $res in its current mode. '
-            'It offers: ${supported.map((v) => names[v] ?? '$v').join(', ')}. '
-            'On the camera check Video mode (Highest quality), Controls '
-            '(Pro) and Max Lens Mod (off).',
+            '${nameOf(id)} (${modelFor(id)}) cannot record $res. It offers: '
+            '${supported.map((v) => names[v] ?? '$v').join(', ')}'
+            '${res.contains('4:3') ? '. Use ${res.replaceFirst('4:3', '8:7')} instead.' : '.'}',
           );
         }
         await _writeSetting(id, 2, value);
@@ -2159,13 +2165,34 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       if (settings['FPS'] != null) {
         final fps =
             GoProSettings.fps[settings['FPS']] ?? (throw ArgumentError('FPS'));
-        // HERO13 reports frame rate as setting 234; older models use 3.
-        final options = await _capabilityMap(id, [3, 234]);
-        final key = options[3]?.contains(fps) == true
-            ? 3
-            : options[234]?.contains(fps) == true
-            ? 234
-            : 3;
+        final key = await _fpsKey(id);
+        var offered = await _capabilities(id, key);
+        final seen = {...offered};
+        if (!offered.contains(fps)) {
+          // 25/50/100/200 fps exist only with 50 Hz anti-flicker, 24/30/60/
+          // 120/240 only with 60 Hz: switch it when that unlocks the rate.
+          List<int> flicker = const [];
+          try {
+            flicker = await _capabilities(id, 134);
+          } catch (_) {}
+          for (final v in flicker) {
+            try {
+              await _writeSetting(id, 134, v);
+              offered = await _capabilities(id, key);
+              seen.addAll(offered);
+              if (offered.contains(fps)) break;
+            } catch (e) {
+              debugPrint('Anti-flicker $v on $id: $e');
+            }
+          }
+        }
+        if (!offered.contains(fps)) {
+          throw UnsupportedError(
+            '${nameOf(id)} cannot record ${settings['FPS']} fps'
+            '${res == null ? '' : ' at $res'}. It offers: '
+            '${(seen.map(_fpsOf).whereType<int>().toSet().toList()..sort()).join(', ')} fps.',
+          );
+        }
         await _writeSetting(id, key, fps);
       }
       if (settings['Bitrate'] != null) {
@@ -2222,6 +2249,148 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     }
   }
 
+  /// Self-test for one camera: applies every resolution x frame rate, the
+  /// exposure values and the photo settings the app offers, one after the
+  /// other (each starts from the state the previous one left, as in real
+  /// use). Returns one line per check; [onProgress] gets (done, total).
+  /// Changes the camera's settings; a project start sets them again.
+  Future<List<String>> checkSettings(
+    String id, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    if (capture.active || capture.busy) {
+      throw StateError('Stop the active rig first');
+    }
+    await stopAllPreviews();
+    final lines = <String>['Model: ${modelFor(id)}'];
+    final checks = <(String, String, Map<String, String>)>[
+      for (final res in CaptureOptions.resolutions)
+        for (final fps in CaptureOptions.fps)
+          ('video', 'Video $res $fps fps', {'Resolution': res, 'FPS': fps}),
+      for (final lens in CaptureOptions.videoLenses)
+        (
+          'video',
+          'Video lens $lens',
+          {'Resolution': '4K', 'FPS': '30', 'Lens': lens},
+        ),
+      for (final iso in CaptureOptions.iso.skip(1))
+        (
+          'video',
+          'Video ISO $iso',
+          {
+            'Resolution': '4K',
+            'FPS': '30',
+            'Target ISO Min': iso,
+            'Target ISO': iso,
+          },
+        ),
+      for (final shutter in CaptureOptions.shutter.skip(1))
+        (
+          'video',
+          'Video shutter $shutter at 30 fps',
+          {'Resolution': '4K', 'FPS': '30', 'Target Shutter': shutter},
+        ),
+      for (final wb in CaptureOptions.whiteBalance.skip(1))
+        (
+          'video',
+          'White balance $wb',
+          {'Resolution': '4K', 'FPS': '30', 'Target White Balance': wb},
+        ),
+      for (final ev in CaptureOptions.ev.skip(1))
+        ('video', 'EV $ev', {'Resolution': '4K', 'FPS': '30', 'Target EV': ev}),
+      for (final format in CaptureOptions.photoFormats)
+        ('photo', 'Photo $format', {'Photo Format': format}),
+      for (final lens in CaptureOptions.photoLenses)
+        (
+          'photo',
+          'Photo lens $lens',
+          {'Photo Format': 'Standard', 'Lens': lens},
+        ),
+      for (final format in ['RAW', 'Standard'])
+        (
+          'photo',
+          'Photo $format ISO 400',
+          {
+            'Photo Format': format,
+            'Target ISO Min': '400',
+            'Target ISO': '400',
+          },
+        ),
+      for (final iso in CaptureOptions.iso.skip(1))
+        (
+          'photo',
+          'Photo ISO $iso',
+          {
+            'Photo Format': 'Standard',
+            'Target ISO Min': iso,
+            'Target ISO': iso,
+          },
+        ),
+    ];
+    // Which exposure-like setting IDs the camera offers per mode (several
+    // are undocumented): tells what can be locked over Bluetooth.
+    for (final mode in ['photo', 'video']) {
+      try {
+        mode == 'video'
+            ? await setVideoMode(id)
+            : await setPhotoMode(id, photoFormat: 'Standard');
+        final found = <String>[];
+        for (final key in [
+          13,
+          102,
+          145,
+          115,
+          118,
+          21,
+          22,
+          24,
+          26,
+          75,
+          96,
+          97,
+        ]) {
+          try {
+            final v = await _capabilities(id, key);
+            if (v.isNotEmpty) found.add('$key=${v.join('/')}');
+          } catch (_) {}
+        }
+        lines.add('Offered in $mode: ${found.join('  ')}');
+        debugPrint('KOSMOS check ${lines.last}');
+      } catch (e) {
+        lines.add('Probe $mode failed: $e');
+      }
+    }
+    String? lastMode;
+    var ok = 0;
+    for (var i = 0; i < checks.length; i++) {
+      final (mode, label, settings) = checks[i];
+      onProgress?.call(i, checks.length);
+      try {
+        if (mode != lastMode) {
+          mode == 'video'
+              ? await setVideoMode(id)
+              : await setPhotoMode(id, photoFormat: 'Standard');
+          lastMode = mode;
+        }
+        await applySettingsToDevice(id, settings, captureMode: mode);
+        final adjusted = exposureAdjusted[id] ?? const [];
+        final skipped = exposureSkipped[id] ?? const [];
+        lines.add(
+          'OK    $label'
+          '${adjusted.isEmpty ? '' : ' (${adjusted.join(', ')})'}'
+          '${skipped.isEmpty ? '' : ' (not offered: ${skipped.join(', ')})'}',
+        );
+        ok++;
+      } catch (e) {
+        lines.add('FAIL  $label: ${describeError(e)}');
+      }
+      debugPrint('KOSMOS check ${lines.last}');
+    }
+    onProgress?.call(checks.length, checks.length);
+    lines.insert(1, '$ok of ${checks.length} settings work');
+    return lines;
+  }
+
   /// Control mode (175) to Pro where the camera has it (HERO11 and newer).
   /// Best effort: a camera without the setting simply keeps its mode.
   Future<void> _ensureProControls(String id) async {
@@ -2233,42 +2402,97 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     }
   }
 
-  /// Puts a camera into the state in which it offers its full resolutions:
-  /// Pro controls, highest-quality video mode, no Max Lens Mod, the aspect
-  /// ratio of [resolution] and a frame rate that allows it. Each step runs
-  /// only when the camera offers that value; refusals are ignored (the
-  /// following capability query tells what worked).
+  /// Frame rate setting: 234 on HERO13, 3 on older models.
+  Future<int> _fpsKey(String id) async {
+    try {
+      if ((await _capabilities(id, 234)).isNotEmpty) return 234;
+    } catch (_) {}
+    return 3;
+  }
+
+  /// Frames per second of a frame-rate setting value (240 for 0, ...).
+  static int? _fpsOf(int value) => int.tryParse(
+    goProSettingCatalog.firstWhere((s) => s.id == 3).values[value] ?? '',
+  );
+
+  /// Puts a camera into a state in which it offers one of [candidates]
+  /// (setting 2 values for [resolution]). Resolution and frame rate limit
+  /// each other: after 2.7K 4:3 at 120 fps a HERO13 offers only 2.7K 4:3,
+  /// and 2.7K 4:3 offers no low frame rate to step down to. So, in order,
+  /// until the resolution is offered:
+  /// 1. Pro controls, highest-quality video mode, no Max Lens Mod, the
+  ///    aspect ratio of [resolution] and the wanted frame rate;
+  /// 2. each offered frame rate, lowest first;
+  /// 3. each offered resolution, then its lowest frame rate.
+  /// Refusals are ignored; the caller asks the camera again afterwards.
   Future<void> _unlockVideoResolution(
     String id,
     String resolution,
+    List<int> candidates,
     String? fps,
   ) async {
+    Future<bool> unlocked() async {
+      try {
+        return candidates.any((await _capabilities(id, 2)).contains);
+      } catch (_) {
+        return false;
+      }
+    }
+
+    Future<void> tryWrite(int key, int value) async {
+      try {
+        // One query per ID: a camera may reject a query naming an ID it
+        // does not know (234 on HERO12, 108 on HERO11, ...).
+        final offered = (await _capabilityMap(id, [key]))[key];
+        if (offered?.contains(value) != true) return;
+        await _writeSetting(id, key, value);
+      } catch (e) {
+        debugPrint('Unlock $key=$value on $id: $e');
+      }
+    }
+
     final aspect = resolution.contains('4:3')
         ? 0
         : resolution.contains('8:7')
         ? 3
         : 1;
     final wantedFps = GoProSettings.fps[fps] ?? GoProSettings.fps['30']!;
-    final steps = <(int, int)>[
+    final fpsKey = await _fpsKey(id);
+    for (final (key, value) in [
       (175, 1), // Control mode: Pro
       (180, 0), // System video mode: Highest quality
       (186, 0), // Easy video mode: Highest quality (Easy controls only)
       (190, 0), // Max Lens Mod: off
       (108, aspect), // Video aspect ratio
       (232, aspect), // Video framing (HERO13)
-      (3, wantedFps), // Frame rate (HERO12 and older)
-      (234, wantedFps), // Frame rate (HERO13)
-    ];
-    for (final (key, value) in steps) {
+      (fpsKey, wantedFps),
+    ]) {
+      await tryWrite(key, value);
+    }
+    if (await unlocked()) return;
+
+    Future<bool> stepDownFps() async {
+      List<int> rates = const [];
       try {
-        // One query per ID: a camera may reject a query naming an ID it
-        // does not know (234 on HERO12, 108 on HERO11, ...).
-        final offered = (await _capabilityMap(id, [key]))[key];
-        if (offered?.contains(value) != true) continue;
-        await _writeSetting(id, key, value);
-      } catch (e) {
-        debugPrint('Unlock $key=$value on $id: $e');
+        rates = await _capabilities(id, fpsKey);
+      } catch (_) {}
+      rates = [...rates]
+        ..sort((a, b) => (_fpsOf(a) ?? 999).compareTo(_fpsOf(b) ?? 999));
+      for (final r in rates) {
+        await tryWrite(fpsKey, r);
+        if (await unlocked()) return true;
       }
+      return false;
+    }
+
+    if (await stepDownFps()) return;
+    List<int> resolutions = const [];
+    try {
+      resolutions = await _capabilities(id, 2);
+    } catch (_) {}
+    for (final r in resolutions) {
+      await tryWrite(2, r);
+      if (await unlocked() || await stepDownFps()) return;
     }
   }
 
