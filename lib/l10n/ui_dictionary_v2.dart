@@ -921,8 +921,14 @@ const germanV2 = <String, String>{
   'Settings saved.': 'Einstellungen gespeichert.',
   'Check settings': 'Einstellungen prüfen',
   'Check all settings?': 'Alle Einstellungen prüfen?',
-  'The camera tries every resolution, frame rate, exposure and photo setting (a few minutes). Its settings change; starting a project sets them again.': 'Die Kamera probiert jede Auflösung, Bildrate, Belichtung und Fotoeinstellung durch (einige Minuten). Ihre Einstellungen ändern sich; ein Projektstart setzt sie wieder.',
+  'The camera tries every resolution, frame rate, exposure and photo setting (a few minutes). Its settings change; starting a project sets them again.':
+      'Die Kamera probiert jede Auflösung, Bildrate, Belichtung und Fotoeinstellung durch (einige Minuten). Ihre Einstellungen ändern sich; ein Projektstart setzt sie wieder.',
   'Checking settings': 'Einstellungen werden geprüft',
   'Settings check': 'Einstellungsprüfung',
   'Close': 'Schließen',
+  'Reading which resolutions and frame rates the cameras offer (about 30 s)…':
+      'Lese aus, welche Auflösungen und Bildraten die Kameras können (ca. 30 s)…',
+  'Greyed out: not possible on {models}.':
+      'Ausgegraut: mit {models} nicht möglich.',
+  'Not possible on these cameras': 'Mit diesen Kameras nicht möglich',
 };

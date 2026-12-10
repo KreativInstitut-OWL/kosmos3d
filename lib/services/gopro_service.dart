@@ -2196,12 +2196,18 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
         await _writeSetting(id, key, fps);
       }
       if (settings['Bitrate'] != null) {
-        await _writeSetting(
-          id,
-          182,
-          GoProSettings.bitrate[settings['Bitrate']] ??
-              (throw ArgumentError('Bitrate')),
-        );
+        final wanted =
+            GoProSettings.bitrate[settings['Bitrate']] ??
+            (throw ArgumentError('Bitrate'));
+        // Max is not on every model: take the highest offered up to it.
+        List<int> offered = const [];
+        try {
+          offered = await _capabilities(id, 182);
+        } catch (_) {}
+        final value = offered.isEmpty || offered.contains(wanted)
+            ? wanted
+            : (offered.where((v) => v <= wanted).toList()..sort()).lastOrNull;
+        if (value != null) await _writeSetting(id, 182, value);
       }
       // Optional: written only when the camera offers the setting at all.
       for (final (key, name, map) in [
@@ -2246,6 +2252,127 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
         );
       }
       await _writeSetting(id, key, value);
+    }
+  }
+
+  /// What each camera model can record: model -> resolution -> frame
+  /// rates (labels as in [CaptureOptions]). Learned once per model by
+  /// [learnVideoOptions] and kept on the phone. An empty list means the
+  /// model has no such resolution.
+  final Map<String, Map<String, List<String>>> videoOptions = {};
+  final Set<String> _learning = {};
+
+  /// True while a camera is being read out.
+  bool get learningVideoOptions => _learning.isNotEmpty;
+
+  Future<void> _loadVideoOptions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('video_options_v1');
+      if (raw == null) return;
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      for (final m in map.entries) {
+        videoOptions[m.key] = {
+          for (final r in (m.value as Map<String, dynamic>).entries)
+            r.key: [for (final f in r.value as List) '$f'],
+        };
+      }
+    } catch (e) {
+      debugPrint('Video options not loaded: $e');
+    }
+  }
+
+  /// Models of the connected cameras that are not read out yet.
+  List<String> get modelsWithoutOptions => {
+    for (final id in connectedIds)
+      if (_models[id] != null && !videoOptions.containsKey(_models[id]))
+        _models[id]!,
+  }.toList();
+
+  /// Frame rates every connected camera can record at [resolution], or
+  /// null when no connected camera's model is known yet.
+  List<String>? fpsFor(String resolution) {
+    List<String>? common;
+    for (final id in connectedIds) {
+      final table = videoOptions[_models[id]];
+      if (table == null) continue;
+      final fps = table[resolution] ?? const <String>[];
+      common = common == null ? [...fps] : common.where(fps.contains).toList();
+    }
+    return common;
+  }
+
+  /// Names of the known connected models (for "not on HERO13 Black").
+  List<String> get knownConnectedModels => {
+    for (final id in connectedIds)
+      if (videoOptions.containsKey(_models[id])) _models[id]!,
+  }.toList();
+
+  /// Reads out which frame rates [id] offers at each resolution (both
+  /// anti-flicker settings) and stores it for its model. About half a
+  /// minute; changes the camera's video settings (a project start sets
+  /// them again).
+  Future<void> learnVideoOptions(String id) async {
+    final model = _models[id];
+    if (model == null || _learning.contains(model)) return;
+    if (capture.active || capture.busy) return;
+    _learning.add(model);
+    notifyListeners();
+    try {
+      await setVideoMode(id);
+      await _ensureProControls(id);
+      final fpsKey = await _fpsKey(id);
+      int? flickerBefore;
+      List<int> flicker = const [];
+      try {
+        flicker = await _capabilities(id, 134);
+        flickerBefore = (await readSettingValues(id, [134]))[134];
+      } catch (_) {}
+      final table = <String, List<String>>{};
+      for (final res in CaptureOptions.resolutions) {
+        final candidates = GoProSettings.resolutionCandidates[res]!;
+        var supported = await _capabilities(id, 2);
+        if (!candidates.any(supported.contains)) {
+          await _unlockVideoResolution(id, res, candidates, '30');
+          supported = await _capabilities(id, 2);
+        }
+        final value = candidates.where(supported.contains).firstOrNull;
+        if (value == null) {
+          table[res] = const [];
+          continue;
+        }
+        try {
+          await _writeSetting(id, 2, value);
+        } catch (_) {
+          table[res] = const [];
+          continue;
+        }
+        final rates = <int>{...await _capabilities(id, fpsKey)};
+        for (final v in flicker) {
+          try {
+            await _writeSetting(id, 134, v);
+            rates.addAll(await _capabilities(id, fpsKey));
+          } catch (_) {}
+        }
+        table[res] = [
+          for (final f in CaptureOptions.fps)
+            if (rates.contains(GoProSettings.fps[f])) f,
+        ];
+      }
+      if (flickerBefore != null) {
+        try {
+          await _writeSetting(id, 134, flickerBefore);
+        } catch (_) {}
+      }
+      videoOptions[model] = table;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('video_options_v1', jsonEncode(videoOptions));
+      debugPrint('KOSMOS video options $model: $table');
+    } catch (e) {
+      debugPrint('Video options of $id not read: $e');
+    } finally {
+      _learning.remove(model);
+      notifyListeners();
     }
   }
 
@@ -3090,6 +3217,7 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
   Future<void> loadKnownCameras() async {
     if (!_isMobilePlatform) return;
     final prefs = await SharedPreferences.getInstance();
+    await _loadVideoOptions();
     _keepAwake = prefs.getBool('keep_cameras_awake') ?? true;
     for (final key in prefs.getKeys().where((k) => k.startsWith('cam_name_'))) {
       _nicknames[key.substring(9)] = prefs.getString(key) ?? '';

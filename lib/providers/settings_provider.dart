@@ -112,7 +112,7 @@ class SettingsProvider extends ChangeNotifier {
         'Resolution': '5.3K',
         'FPS': '30',
         'Lens': 'Linear',
-        'Bitrate': 'High',
+        'Bitrate': 'Max',
         'Hypersmooth': 'Off',
         'Interval': 'Off',
         'Orientation': 'Portrait',

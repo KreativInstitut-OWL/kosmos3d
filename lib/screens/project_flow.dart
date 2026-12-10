@@ -246,6 +246,13 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
   void _set(String key, String value) => setState(() {
     _s[key] = value;
     _presetName = null;
+    if (key == 'Resolution') {
+      // Keep a frame rate the new resolution has on every camera.
+      final fps = context.read<GoProService>().fpsFor(value);
+      if (fps != null && fps.isNotEmpty && !fps.contains(_s['FPS'])) {
+        _s['FPS'] = fps.contains('30') ? '30' : fps.first;
+      }
+    }
   });
 
   @override
@@ -347,7 +354,10 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ElevatedButton(
-                          onPressed: last && cams == 0 && !saveOnly
+                          onPressed:
+                              last &&
+                                  (cams == 0 && !saveOnly ||
+                                      goPro.learningVideoOptions)
                               ? null
                               : details.onStepContinue,
                           child: AppText(
@@ -524,8 +534,21 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
     ),
     const SizedBox(height: 12),
     if (_video) ...[
-      _row('Resolution', 'Resolution', CaptureOptions.resolutions, '4K'),
-      _row('Frame rate', 'FPS', CaptureOptions.fps, '30'),
+      ..._comboHint(context),
+      _row(
+        'Resolution',
+        'Resolution',
+        CaptureOptions.resolutions,
+        '4K',
+        allowed: _allowedResolutions(context),
+      ),
+      _row(
+        'Frame rate',
+        'FPS',
+        CaptureOptions.fps,
+        '30',
+        allowed: context.read<GoProService>().fpsFor(_s['Resolution'] ?? '4K'),
+      ),
       _row('Lens', 'Lens', CaptureOptions.videoLenses, 'Linear'),
       _row('Bitrate', 'Bitrate', CaptureOptions.bitrates, 'High'),
       _row(
@@ -613,8 +636,77 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
     ),
   );
 
-  Widget _row(String label, String key, List<String> options, String fallback) {
+  /// Resolutions every connected camera can record (null: not known yet).
+  List<String>? _allowedResolutions(BuildContext context) {
+    final goPro = context.read<GoProService>();
+    if (goPro.knownConnectedModels.isEmpty) return null;
+    return [
+      for (final r in CaptureOptions.resolutions)
+        if (goPro.fpsFor(r)?.isNotEmpty ?? true) r,
+    ];
+  }
+
+  final Set<String> _learnStarted = {};
+
+  /// Reads out new camera models once (resolution x frame rate), then
+  /// explains the greyed options.
+  List<Widget> _comboHint(BuildContext context) {
+    final goPro = context.watch<GoProService>();
+    for (final model in goPro.modelsWithoutOptions) {
+      if (_learnStarted.add(model)) {
+        final id = goPro.connectedIds.firstWhere(
+          (i) => goPro.modelFor(i) == model,
+        );
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => goPro.learnVideoOptions(id),
+        );
+      }
+    }
+    final models = goPro.knownConnectedModels;
+    return [
+      if (goPro.learningVideoOptions)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            children: [
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: AppText(
+                  'Reading which resolutions and frame rates the cameras offer (about 30 s)…',
+                  style: TextStyle(color: context.ink(0.6), fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        )
+      else if (models.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: AppText(
+            'Greyed out: not possible on {models}.'.replaceAll(
+              '{models}',
+              models.join(', '),
+            ),
+            style: TextStyle(color: context.ink(0.6), fontSize: 12),
+          ),
+        ),
+    ];
+  }
+
+  Widget _row(
+    String label,
+    String key,
+    List<String> options,
+    String fallback, {
+    List<String>? allowed,
+  }) {
     final current = _s[key];
+    final blocked = allowed != null && !allowed.contains(current ?? fallback);
     final value = options.contains(current)
         ? current!
         : options.contains(fallback)
@@ -633,18 +725,29 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
               initialValue: value,
               key: ValueKey('$key=$value'),
               isExpanded: true,
-              decoration: const InputDecoration(
+              items: [
+                for (final o in options)
+                  DropdownMenuItem(
+                    value: o,
+                    enabled: allowed == null || allowed.contains(o),
+                    child: AppText(
+                      o,
+                      style: allowed == null || allowed.contains(o)
+                          ? null
+                          : TextStyle(color: context.ink(0.3)),
+                    ),
+                  ),
+              ],
+              validator: (_) => null,
+              decoration: InputDecoration(
                 isDense: true,
-                border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.symmetric(
+                border: const OutlineInputBorder(),
+                errorText: blocked ? 'Not possible on these cameras' : null,
+                contentPadding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 8,
                 ),
               ),
-              items: [
-                for (final o in options)
-                  DropdownMenuItem(value: o, child: AppText(o)),
-              ],
               onChanged: (v) {
                 if (v != null) _set(key, v);
               },
