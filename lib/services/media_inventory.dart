@@ -67,3 +67,27 @@ List<Map<String, dynamic>> expandMediaEntries(List<dynamic> entries) {
   }
   return result.values.toList();
 }
+
+/// JPEG files in a `/gopro/media/list` answer, as "100GOPRO/GOPR0001.JPG".
+List<({String path, int created})> jpegsOf(Map<String, dynamic>? listing) => [
+  for (final dir in (listing?['media'] as List? ?? const []))
+    for (final f in expandMediaEntries((dir as Map)['fs'] as List? ?? const []))
+      if ('${f['n']}'.toUpperCase().endsWith('.JPG'))
+        (
+          path: '${dir['d']}/${f['n']}',
+          created: int.tryParse('${f['cre']}') ?? 0,
+        ),
+];
+
+/// The newest JPEG that was not there [before], or null.
+({String path, int created})? newestNewJpeg(
+  Map<String, dynamic>? listing,
+  Set<String> before,
+) {
+  ({String path, int created})? newest;
+  for (final f in jpegsOf(listing)) {
+    if (before.contains(f.path)) continue;
+    if (newest == null || f.created >= newest.created) newest = f;
+  }
+  return newest;
+}

@@ -904,6 +904,12 @@ const germanV2 = <String, String>{
       'Tageslicht 5500K, bewölkt 6500K, LED innen 4000K, warmes Licht 3200K.',
   'Use for all cameras': 'Für alle Kameras übernehmen',
   'Light not measured: {e}': 'Licht nicht gemessen: {e}',
+  'The test photo was not found on the camera':
+      'Das Testfoto wurde auf der Kamera nicht gefunden',
+  'The camera did not return its file list':
+      'Die Kamera hat ihre Dateiliste nicht geliefert',
+  'The camera left photo mode. Try again.':
+      'Die Kamera hat den Fotomodus verlassen. Noch einmal versuchen.',
   'Connect a camera first.': 'Zuerst eine Kamera verbinden.',
   '{name} cannot record {e}': '{name} kann {e} nicht aufnehmen',
   // v2.7: settings from the camera tab, save without cameras

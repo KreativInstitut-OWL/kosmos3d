@@ -137,6 +137,10 @@ Projects land in `bucket/folder/<project>_<id>/` with the same layout as on the 
 
 Keys are entered on each phone and kept in its secure storage (Keychain / Android Keystore). They are never built into the app or written to project files. Give every person or team a key that can only reach their own bucket.
 
+## Windows app: copy from the cameras to the PC
+
+`desktop/` contains **KOSMOS 3D Transfer**, a small Windows program that finds the GoPros over Bluetooth, joins each camera's Wi-Fi and copies the files into project and camera folders. No cables, no phone. See [desktop/README.md](desktop/README.md).
+
 ## Windows receiver
 
 If you would rather keep everything on your own computer, run the receiver from this repository:
@@ -190,6 +194,7 @@ Project layout:
 | `lib/services/rig_sets.dart` | Groups imported photos into rig sets by capture time |
 | `lib/services/cloud_storage_service.dart` | S3-compatible uploads (SigV4) |
 | `lib/l10n/` | English and German text |
+| `desktop/` | Windows app: wireless copy from the cameras to the PC |
 | `server/` | Windows / Python receiver |
 | `.github/workflows/build.yml` | Tests, signed Android release, unsigned iOS build (manual runs only) |
 

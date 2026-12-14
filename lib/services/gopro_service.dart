@@ -976,8 +976,20 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       throw StateError('Stop capture and transfers first');
     }
     await stopAllPreviews();
+    await _ensureProControls(id);
     // Standard output: no SuperPhoto/HDR processing hiding the exposure.
     await setPhotoMode(id, photoFormat: 'Standard');
+    // Self-timer, night photo and interval off: with an interval left on the
+    // camera the shutter starts an endless series instead of one photo.
+    final timers = await _capabilityMap(id, [171, 172, 97, 177]);
+    for (final key in [97, 177, 171, 172]) {
+      if (timers[key]?.contains(0) != true) continue;
+      try {
+        await _writeSetting(id, key, 0);
+      } catch (e) {
+        debugPrint('Setting $key off on $id: $e');
+      }
+    }
     try {
       await _applyExposure(id, {
         'Target ISO Min': '100',
@@ -987,17 +999,42 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     } catch (e) {
       debugPrint('Auto exposure range not set on $id: $e');
     }
-    await triggerShutter(id);
-    await Future<void>.delayed(const Duration(milliseconds: 800));
-    await _waitIdle(id);
+    // Wi-Fi first: comparing the file list before and after the shot finds
+    // the test photo for certain, whatever else is on the card.
     await joinCameraWifi(id);
     const ip = '10.5.5.9';
-    final media = await getLastCapturedMedia(ip);
-    if (media == null || !media['filename']!.toUpperCase().endsWith('.JPG')) {
+    final listing = await fetchMediaList(ip);
+    if (listing == null) {
+      throw StateError('The camera did not return its file list');
+    }
+    final before = {for (final f in jpegsOf(listing)) f.path};
+    if (await _status(id, 89) != 16) {
+      throw StateError('The camera left photo mode. Try again.');
+    }
+    await triggerShutter(id);
+    ({String path, int created})? photo;
+    try {
+      final wait = Stopwatch()..start();
+      while (photo == null && wait.elapsed < const Duration(seconds: 20)) {
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        photo = newestNewJpeg(await fetchMediaList(ip), before);
+      }
+    } finally {
+      // Never leave the camera running, whatever the shutter started.
+      try {
+        await stopShutter(id);
+      } catch (e) {
+        debugPrint('Stop after test photo on $id: $e');
+      }
+    }
+    if (photo == null) {
       throw StateError('The test photo was not found on the camera');
     }
     final response = await http
-        .get(Uri.parse(media['url']!), headers: {'Range': 'bytes=0-262143'})
+        .get(
+          Uri.parse('http://$ip:8080/videos/DCIM/${photo.path}'),
+          headers: {'Range': 'bytes=0-262143'},
+        )
         .timeout(const Duration(seconds: 20));
     if (response.statusCode != 200 && response.statusCode != 206) {
       throw HttpException('Test photo returned HTTP ${response.statusCode}');
@@ -1013,7 +1050,7 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       final t = await http
           .get(
             Uri.http('$ip:8080', '/gopro/media/thumbnail', {
-              'path': '${media['directory']}/${media['filename']}',
+              'path': photo.path,
             }),
           )
           .timeout(const Duration(seconds: 10));
