@@ -1,323 +1,367 @@
-"""KOSMOS 3D Transfer: copies GoPro files to this PC without cables."""
+"""KOSMOS 3D for Windows: copies the GoPros without cables and turns a rig
+capture into a splat. The window shows ui/index.html; everything it can do is a
+method of [Api], and it polls Api.state() to draw itself."""
 import asyncio
 import ctypes
 import json
 import os
-import queue
+import shutil
+import subprocess
 import sys
 import threading
-import tkinter as tk
+from dataclasses import asdict
 from pathlib import Path
-from tkinter import filedialog, ttk
 
+import insta
+import pipeline
 import transfer
 
-BG, CARD, INK, DIM, GREEN, RED = '#0A0C0B', '#171B19', '#F2F5F3', '#8F9A94', '#55FC27', '#FF6B5E'
 SETTINGS = Path(os.environ.get('APPDATA', Path.home())) / 'KOSMOS3D' / 'transfer.json'
-# Low 10 bits of a Windows language id are the language; 7 is German.
-GERMAN = (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 7
-          or ctypes.windll.kernel32.GetUserDefaultLangID() & 0x3FF == 7)
-DE = {
-    'Copy GoPro files to this PC, no cables': 'GoPro-Dateien ohne Kabel auf diesen PC kopieren',
-    'Project': 'Projekt', 'Folder': 'Ordner', 'Choose…': 'Wählen…', 'Recorded': 'Aufgenommen',
-    'Today': 'Heute', 'Since yesterday': 'Seit gestern', 'Last 7 days': 'Letzte 7 Tage',
-    'Everything on the cards': 'Alles auf den Karten',
-    'Find cameras': 'Kameras suchen', 'Copy to PC': 'Auf PC kopieren', 'Cancel': 'Abbrechen',
-    'Open folder': 'Ordner öffnen', 'Searching…': 'Suche…', 'Ready': 'Bereit',
-    'No camera found. Switch the cameras on and close the KOSMOS app on the phone. Still nothing: switch Bluetooth off and on in Windows.':
-        'Keine Kamera gefunden. Kameras einschalten und die KOSMOS-App auf dem Handy schließen. Immer noch nichts: Bluetooth in Windows aus- und wieder einschalten.',
-    'Switch the cameras on, close the KOSMOS app on the phone, then search.':
-        'Kameras einschalten, KOSMOS-App auf dem Handy schließen, dann suchen.',
-    'First time only: on each camera open Preferences > Wireless Connections > Connect Device.':
-        'Nur beim ersten Mal: an jeder Kamera Einstellungen > Drahtlose Verbindungen > Gerät verbinden öffnen.',
-    'Waiting': 'Wartet', 'Cancelled': 'Abgebrochen', 'Done': 'Fertig',
-    'copied': 'kopiert', 'already here': 'schon vorhanden', 'failed': 'fehlgeschlagen',
-    'Files stay on the cameras. Cameras are copied one after the other.':
-        'Die Dateien bleiben auf den Kameras. Kopiert wird eine Kamera nach der anderen.',
-    'Bluetooth is off or not available on this PC.':
-        'Bluetooth ist an diesem PC aus oder nicht verfügbar.',
-    transfer.PAIR_HELP:
-        'Einmal mit diesem PC koppeln: an der Kamera Einstellungen > Drahtlose Verbindungen > '
-        'Gerät verbinden öffnen, offen lassen und noch einmal versuchen. Vorher die App auf dem Handy schließen.',
-    transfer.NO_ANSWER:
-        'Die Kamera nimmt die Verbindung nicht an. Einschalten und die KOSMOS-App auf dem Handy schließen. '
-        'Beim ersten Mal mit diesem PC: an der Kamera Einstellungen > Drahtlose Verbindungen > '
-        'Gerät verbinden öffnen und offen lassen.',
-    'The PC could not join the camera Wi-Fi. Move the camera closer to the PC.':
-        'Der PC kommt nicht ins Kamera-WLAN. Kamera näher an den PC stellen.',
-    'This PC has no Wi-Fi adapter': 'Dieser PC hat kein WLAN',
-    'The disk is full': 'Die Festplatte ist voll',
-}
-PERIODS = [('Today', 1), ('Since yesterday', 2), ('Last 7 days', 7),
-           ('Everything on the cards', None)]
-
-
-def tr(text):
-    return DE.get(text, text) if GERMAN else text
 
 
 def asset(name):
     return Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / name
 
 
-class Row:
-    """One camera: checkbox, status, progress bar."""
-
-    def __init__(self, parent, name, device):
-        self.name, self.device = name, device
-        self.use = tk.BooleanVar(value=True)
-        card = tk.Frame(parent, bg=CARD, padx=14, pady=10)
-        card.pack(fill='x', pady=4)
-        top = tk.Frame(card, bg=CARD)
-        top.pack(fill='x')
-        self.check = tk.Checkbutton(
-            top, text=name, variable=self.use, bg=CARD, fg=INK, selectcolor=BG,
-            activebackground=CARD, activeforeground=INK, disabledforeground=INK,
-            font=('Segoe UI Semibold', 11), bd=0, highlightthickness=0)
-        self.check.pack(side='left')
-        self.status = tk.Label(card, text=tr('Ready'), bg=CARD, fg=DIM, anchor='w',
-                               justify='left', wraplength=560, font=('Segoe UI', 10))
-        self.status.pack(fill='x', padx=(24, 0), pady=(2, 4))
-        self.bar = ttk.Progressbar(card, style='K.Horizontal.TProgressbar', maximum=1000)
-        self.bar.pack(fill='x', padx=(24, 0))
-
-    def show(self, text, color=DIM, value=None):
-        self.status.config(text=text, fg=color)
-        if value is not None:
-            self.bar['value'] = value * 1000
+def windows_is_german():
+    k = ctypes.windll.kernel32  # low 10 bits of a language id; 7 is German
+    return 7 in (k.GetUserDefaultUILanguage() & 0x3FF, k.GetUserDefaultLangID() & 0x3FF)
 
 
-class App(tk.Tk):
-    def __init__(self):
-        super().__init__()
-        self.title('KOSMOS 3D Transfer')
-        self.configure(bg=BG)
-        self.geometry('680x720')
-        self.minsize(600, 560)
-        self.events = queue.Queue()
-        self.cancel = threading.Event()
-        self.worker = None
-        self.rows = []
-        saved = {}
+class Api:
+    def __init__(self, settings_file=SETTINGS):
+        self._file = Path(settings_file)
+        self._settings = {'folder': str(Path.home() / 'Videos' / 'KOSMOS3D'), 'project': '',
+                          'names': {}, 'language': '', 'theme': 'dark', 'days': 1,
+                          'quality': 'best', 'train': True, 'prompt': pipeline.MASK_PROMPT,
+                          'advanced': pipeline.advanced({})}
         try:
-            saved = json.loads(SETTINGS.read_text(encoding='utf-8'))
+            self._settings.update(json.loads(self._file.read_text(encoding='utf-8')))
         except (OSError, ValueError):
             pass
-        self.project = tk.StringVar(value=saved.get('project', 'Scan'))
-        self.folder = tk.StringVar(value=saved.get('folder', str(Path.home() / 'Videos' / 'KOSMOS3D')))
-        self.period = tk.StringVar(value=tr(PERIODS[0][0]))
-        self.build()
-        self.protocol('WM_DELETE_WINDOW', self.close)
-        self.after(100, self.poll)
+        self._window = None
+        self._cancel = threading.Event()
+        self._worker = None
+        self._cams = {}      # id -> Bluetooth device or insta.Device
+        self._rows = {}      # id -> {text, value, kind}
+        self._task = ''      # '', 'search', 'copy' or 'process'
+        self._note = None    # {text, kind}
+        self._run = None     # what the Process tab shows
+        self._extra = {}     # project -> sources added by hand
 
-    def build(self):
-        style = ttk.Style(self)
-        style.theme_use('clam')
-        style.configure('K.Horizontal.TProgressbar', troughcolor=BG, background=GREEN,
-                        bordercolor=BG, lightcolor=GREEN, darkcolor=GREEN, thickness=6)
-        style.configure('Vertical.TScrollbar', background='#39423D', troughcolor=BG, bordercolor=BG,
-                        arrowcolor=DIM, lightcolor=CARD, darkcolor=CARD)
-        style.configure('TCombobox', fieldbackground=CARD, background=CARD, foreground=INK,
-                        arrowcolor=INK, bordercolor='#39423D', padding=5)
-        style.map('TCombobox', fieldbackground=[('readonly', CARD)], foreground=[('readonly', INK)],
-                  selectbackground=[('readonly', CARD)], selectforeground=[('readonly', INK)])
-        self.option_add('*TCombobox*Listbox.background', CARD)
-        self.option_add('*TCombobox*Listbox.foreground', INK)
-        body = tk.Frame(self, bg=BG, padx=24, pady=18)
-        body.pack(fill='both', expand=True)
+    # ---------------------------------------------------------------- state
 
-        head = tk.Frame(body, bg=BG)
-        head.pack(fill='x', pady=(0, 14))
+    def state(self):
+        return {'task': self._task, 'note': self._note, 'run': self._run,
+                'cams': [{'id': n, 'name': self._nick(n), **self._rows.get(n, {})}
+                         for n in list(self._cams)],
+                'cancelling': bool(self._task) and self._cancel.is_set()}
+
+    def settings(self):
+        return {**self._settings, 'german': windows_is_german(),
+                'spirula': pipeline.find_spirula(), 'sam': pipeline.find_sam(),
+                'default_advanced': pipeline.advanced({}),
+                'default_prompt': pipeline.MASK_PROMPT,
+                'presets': {k: list(v) for k, v in pipeline.QUALITY.items()}}
+
+    def save(self, changes):
+        self._settings.update({k: v for k, v in changes.items() if k in self._settings})
+        self._settings['advanced'] = pipeline.advanced(self._settings['advanced'])
         try:
-            self.logo = tk.PhotoImage(file=asset('logo.png'))
-            self.iconphoto(True, self.logo)
-            self.small = self.logo.subsample(max(1, self.logo.width() // 56))
-            tk.Label(head, image=self.small, bg=BG).pack(side='left', padx=(0, 14))
-        except tk.TclError:
+            self._file.parent.mkdir(parents=True, exist_ok=True)
+            self._file.write_text(json.dumps(self._settings, ensure_ascii=False, indent=1),
+                                  encoding='utf-8')
+        except OSError:
             pass
-        words = tk.Frame(head, bg=BG)
-        words.pack(side='left')
-        tk.Label(words, text='KOSMOS 3D Transfer', bg=BG, fg=INK, anchor='w',
-                 font=('Segoe UI Semibold', 18)).pack(fill='x')
-        tk.Label(words, text=tr('Copy GoPro files to this PC, no cables'), bg=BG, fg=DIM,
-                 anchor='w', font=('Segoe UI', 10)).pack(fill='x')
+        return self.settings()
 
-        form = tk.Frame(body, bg=BG)
-        form.pack(fill='x')
-        form.columnconfigure(1, weight=1)
-        self.inputs = []
-        for i, (label, var) in enumerate([('Project', self.project), ('Folder', self.folder)]):
-            self.label(form, label).grid(row=i, column=0, sticky='w', pady=4)
-            e = tk.Entry(form, textvariable=var, bg=CARD, fg=INK, insertbackground=INK, bd=0,
-                         disabledbackground=CARD, disabledforeground=DIM,
-                         font=('Segoe UI', 11), highlightthickness=1,
-                         highlightbackground='#39423D', highlightcolor=GREEN)
-            e.grid(row=i, column=1, sticky='ew', ipady=6, pady=4)
-            self.inputs.append(e)
-        pick = self.button(form, 'Choose…', self.choose)
-        pick.grid(row=1, column=2, padx=(8, 0))
-        self.inputs.append(pick)
-        self.label(form, 'Recorded').grid(row=2, column=0, sticky='w', pady=4)
-        self.combo = ttk.Combobox(form, textvariable=self.period, state='readonly',
-                                  values=[tr(p) for p, _ in PERIODS], font=('Segoe UI', 11))
-        self.combo.grid(row=2, column=1, sticky='ew', pady=4)
+    def rename(self, cam, name):
+        names = dict(self._settings['names'])
+        names.pop(cam, None)
+        if transfer.safe(name):
+            names[cam] = name.strip()
+        return self.save({'names': names})
 
-        bar = tk.Frame(body, bg=BG)
-        bar.pack(fill='x', pady=14)
-        self.find = self.button(bar, 'Find cameras', self.search)
-        self.find.pack(side='left')
-        self.go = self.button(bar, 'Copy to PC', self.start, primary=True)
-        self.go.pack(side='left', padx=8)
-        self.stop = self.button(bar, 'Cancel', self.cancel.set)
-        self.stop.pack(side='left')
-        self.button(bar, 'Open folder', self.open_folder).pack(side='right')
+    def _nick(self, cam):
+        return self._settings['names'].get(cam, getattr(self._cams.get(cam), 'name', None) or cam)
 
-        self.note = tk.Label(body, bg=BG, fg=DIM, anchor='w', justify='left', wraplength=620,
-                             font=('Segoe UI', 10))
-        self.note.pack(side='bottom', fill='x', pady=(10, 0))
-        area = tk.Canvas(body, bg=BG, highlightthickness=0)
-        scroll = ttk.Scrollbar(body, command=area.yview)
-        self.list = tk.Frame(area, bg=BG)
-        window = area.create_window(0, 0, window=self.list, anchor='nw')
-        self.list.bind('<Configure>', lambda _: area.config(scrollregion=area.bbox('all')))
-        area.bind('<Configure>', lambda e: area.itemconfig(window, width=e.width))
-        area.config(yscrollcommand=scroll.set)
-        scroll.pack(side='right', fill='y')
-        area.pack(side='left', fill='both', expand=True)
-        self.say(tr('Switch the cameras on, close the KOSMOS app on the phone, then search.') + '\n'
-                 + tr('First time only: on each camera open Preferences > Wireless Connections > Connect Device.'))
-        self.busy(False)
+    # ------------------------------------------------------------- projects
 
-    def label(self, parent, text):
-        return tk.Label(parent, text=tr(text), bg=BG, fg=DIM, font=('Segoe UI', 10), width=14, anchor='w')
+    def _root(self):
+        return Path(self._settings['folder'])
 
-    def button(self, parent, text, command, primary=False):
-        return tk.Button(parent, text=tr(text), command=command, bd=0, padx=16, pady=8, cursor='hand2',
-                         bg=GREEN if primary else '#242A27', fg=BG if primary else INK,
-                         activebackground='#8BFF6B' if primary else '#39423D',
-                         activeforeground=BG if primary else INK, disabledforeground='#5B655F',
-                         font=('Segoe UI Semibold', 10))
+    def _project(self, name):
+        name = transfer.safe(name)
+        if not name:
+            raise pipeline.PipelineError('Enter a project name')
+        return self._root() / name
 
-    def say(self, text, color=DIM):
-        self.note.config(text=text, fg=color)
+    def projects(self):
+        out = []
+        try:
+            folders = [d for d in self._root().iterdir() if d.is_dir() and not d.name.startswith('.')]
+        except OSError:
+            return out
+        for d in folders:
+            row = {'name': d.name, 'time': d.stat().st_mtime, 'done': [], 'splat': ''}
+            try:
+                s = json.loads((d / pipeline.DATASET / 'kosmos_pipeline.json').read_text(encoding='utf-8'))
+                row['done'] = [x for x in pipeline.STAGES if x in s['done']]
+                splat = s['report'].get('splat', '')
+                row['splat'] = splat if splat and Path(splat).exists() else ''
+            except (OSError, ValueError, KeyError):
+                pass
+            out.append(row)
+        return sorted(out, key=lambda r: -r['time'])
 
-    def busy(self, on):
-        for w in (self.find, *self.inputs):
-            w.config(state='disabled' if on else 'normal')
-        self.combo.config(state='disabled' if on else 'readonly')
-        can_go = not on and bool(self.rows)
-        self.go.config(state='normal' if can_go else 'disabled', bg=GREEN if can_go else '#242A27')
-        self.stop.config(state='normal' if on and self.rows else 'disabled')
-        for r in self.rows:
-            r.check.config(state='disabled' if on else 'normal')
+    def create_project(self, name):
+        path = self._project(name)
+        path.mkdir(parents=True, exist_ok=True)
+        self.save({'project': path.name})
+        return path.name
 
-    def choose(self):
-        path = filedialog.askdirectory(initialdir=self.folder.get())
-        if path:
-            self.folder.set(str(Path(path)))
+    def sources(self, project):
+        """Recordings in the project folder plus the ones added by hand.
+        [on]: preselected; copies of the same pictures are not."""
+        found, seen, out = [], set(), []
+        if transfer.safe(project) and self._project(project).is_dir():
+            found = pipeline.scan(self._project(project))
+        for s in found + self._extra.get(project, []):
+            if any(o['path'] == s.path and o['media'] == s.media for o in out):
+                continue
+            p = Path(s.path)
+            first = s.name if p.is_file() else next(
+                (f.name for f in sorted(p.iterdir()) if f.suffix.lower() in pipeline.PHOTO | pipeline.VIDEO), '')
+            same = (s.media, s.count, first)
+            out.append({**asdict(s), 'on': same not in seen})
+            seen.add(same)
+        return out
 
-    def open_folder(self):
-        path = Path(self.folder.get())
+    def add_folder(self, project):
+        import webview
+        picked = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+        return self._add(project, picked)
+
+    def add_insta(self, project):
+        import webview
+        picked = self._window.create_file_dialog(
+            webview.FileDialog.OPEN, allow_multiple=True, file_types=('Insta360 (*.insv)',))
+        return self._add(project, picked)
+
+    def _add(self, project, picked):
+        extra = self._extra.setdefault(project, [])
+        for p in map(Path, picked or []):
+            extra += pipeline.scan(p) if p.is_dir() else [
+                pipeline.Source('insta', str(p), p.name, 1, 'video')]
+        return self.sources(project)
+
+    def choose_root(self):
+        import webview
+        picked = self._window.create_file_dialog(
+            webview.FileDialog.FOLDER, directory=self._settings['folder'])
+        return self.save({'folder': str(Path(picked[0]))}) if picked else self.settings()
+
+    def open_folder(self, project=''):
+        path = self._project(project) if project else self._root()
         path.mkdir(parents=True, exist_ok=True)
         os.startfile(path)
 
-    # Worker threads only put callables into the queue; tkinter runs them.
-    def poll(self):
-        try:
-            while True:
-                self.events.get_nowait()()
-        except queue.Empty:
-            pass
-        self.after(100, self.poll)
+    def show_splat(self, project):
+        for row in self.projects():
+            if row['name'] == project and row['splat']:
+                subprocess.Popen(['explorer', '/select,', row['splat']])
 
-    def run(self, job):
-        self.cancel.clear()
-        self.busy(True)
+    def open_spirula(self, project):
+        exe, data = pipeline.find_spirula(), self._project(project) / pipeline.DATASET
+        if exe and data.is_dir():
+            subprocess.Popen([exe, str(data)], cwd=Path(exe).parent)
+
+    # ----------------------------------------------------------------- work
+
+    def cancel(self):
+        self._cancel.set()
+
+    def _start(self, task, job):
+        if self._task:
+            return
+        self._task, self._note = task, None
+        self._cancel.clear()
+        if self._window:
+            self._window.confirm_close = task != 'search'
 
         def body():
             try:
-                asyncio.run(job())
+                job()
+            except transfer.Cancelled:
+                self._say('Stopped. Start again to continue where it was.', 'info')
+            except (transfer.TransferError, pipeline.PipelineError) as e:
+                self._say(str(e), 'error')
             except Exception as e:
-                text = tr(str(e)) or type(e).__name__
-                self.events.put(lambda: self.say(text, RED))
-            self.events.put(lambda: self.busy(False))
-        self.worker = threading.Thread(target=body, daemon=True)
-        self.worker.start()
+                self._say(f'{type(e).__name__}: {e}', 'error')
+            finally:
+                if self._window:
+                    self._window.confirm_close = False
+                self._task = ''
+        self._worker = threading.Thread(target=body, daemon=True)
+        self._worker.start()
+
+    def _say(self, text, kind):
+        self._note = {'text': text, 'kind': kind}
 
     def search(self):
-        self.say(tr('Searching…'))
-
-        async def job():
+        def job():
+            others = insta.find()
             try:
-                cams = await transfer.find_cameras()
+                cams = asyncio.run(transfer.find_cameras())
             except Exception as e:
-                raise transfer.TransferError('Bluetooth is off or not available on this PC.') from e
-            self.events.put(lambda: self.found(cams))
-        self.run(job)
+                if not others:
+                    raise transfer.TransferError('Bluetooth is off or not available on this PC.') from e
+                cams = []
+                self._say('Bluetooth is off or not available on this PC.', 'error')
+            self._cams, self._rows = {**dict(cams), **{d.id: d for d in others}}, {}
+            if not self._cams:
+                raise transfer.TransferError(
+                    'No camera found. Switch the cameras on and close the KOSMOS app on the phone.')
+        self._start('search', job)
 
-    def found(self, cams):
-        for w in self.list.winfo_children():
-            w.destroy()
-        self.rows = [Row(self.list, name, device) for name, device in cams]
-        self.say(tr('Files stay on the cameras. Cameras are copied one after the other.') if cams else
-                 tr('No camera found. Switch the cameras on and close the KOSMOS app on the phone. Still nothing: switch Bluetooth off and on in Windows.'),
-                 DIM if cams else RED)
+    def copy(self, project, cams):
+        def job():
+            self._copy(self._project(project), cams)
+        self._start('copy', job)
 
-    def start(self):
-        chosen = [r for r in self.rows if r.use.get()]
-        if not chosen:
-            return
-        root, project = self.folder.get().strip(), self.project.get().strip()
-        days = next(d for p, d in PERIODS if tr(p) == self.period.get())
+    def _copy(self, project, cams, overall=lambda done, text: None):
+        """One camera after the other. Raises when a camera is incomplete."""
+        cams = [c for c in cams if c in self._cams]
+        for c in cams:
+            self._rows[c] = {'text': 'Waiting', 'value': 0, 'kind': 'wait'}
+        failed = []
+        wlan = transfer.Wlan() if any(
+            not isinstance(self._cams[c], insta.Device) for c in cams) else None
+        before = wlan.current() if wlan else None
         try:
-            SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-            SETTINGS.write_text(json.dumps({'project': project, 'folder': root}), encoding='utf-8')
-        except OSError:
-            pass
-        for r in chosen:
-            r.show(tr('Waiting'), value=0)
-        self.say(tr('Files stay on the cameras. Cameras are copied one after the other.'))
-
-        async def job():
-            wlan = transfer.Wlan()
-            before = wlan.current()
-            try:
-                for r in chosen:
-                    if self.cancel.is_set():
-                        self.post(r, tr('Cancelled'))
-                        continue
-                    await self.one(wlan, r, root, project, days)
-            finally:
-                if before:
-                    wlan.connect(before)
+            for i, c in enumerate(cams):
+                def report(done, total, text, c=c, i=i):
+                    part = done / total if total else 0
+                    size = f'{done / 1e9:.1f} / {total / 1e9:.1f} GB   ' if total > 1e6 else ''
+                    self._rows[c] = {'text': size + text, 'value': part, 'kind': 'busy'}
+                    overall((i + part) / len(cams), f'{self._nick(c)}   {size}{text}')
+                device, days = self._cams[c], self._settings['days'] or None
+                try:
+                    if isinstance(device, insta.Device):
+                        r = insta.copy(device, project / 'Insta360', days, report, self._cancel.is_set)
+                    else:
+                        r = asyncio.run(transfer.transfer_camera(
+                            wlan, self._nick(c), device, project.parent, project.name,
+                            days, report, self._cancel.is_set))
+                    self._rows[c] = {'text': '', 'copied': r.copied, 'present': r.skipped,
+                                     'failed': r.failed[:3], 'value': 1,
+                                     'kind': 'error' if r.failed else 'done'}
+                    if r.failed:
+                        failed.append(self._nick(c))
+                except transfer.Cancelled:
+                    self._rows[c] = {'text': 'Stopped', 'value': 0, 'kind': 'wait'}
+                    raise
+                except Exception as e:
+                    self._rows[c] = {'text': str(e) or type(e).__name__, 'value': 0, 'kind': 'error'}
+                    failed.append(self._nick(c))
+        finally:
+            if before:
+                wlan.connect(before)
+            if wlan:
                 wlan.close()
-        self.run(job)
+        if failed:
+            raise transfer.TransferError('Not everything was copied: ' + ', '.join(failed))
 
-    def post(self, row, text, color=DIM, value=None):
-        self.events.put(lambda: row.show(text, color, value))
+    def close_run(self):
+        if self._task != 'process':
+            self._run = self._note = None
 
-    async def one(self, wlan, r, root, project, days):
-        def report(done, total, text):
-            size = f'{done / 1e9:.1f} / {total / 1e9:.1f} GB   ' if total else ''
-            self.post(r, size + text, value=done / total if total else 0)
-        try:
-            result = await transfer.transfer_camera(
-                wlan, r.name, r.device, root, project, days, report, self.cancel.is_set)
-            text = f"{tr('Done')}: {result.copied} {tr('copied')}, {result.skipped} {tr('already here')}"
-            if result.failed:
-                text += f", {len(result.failed)} {tr('failed')}\n" + '\n'.join(result.failed[:3])
-            self.post(r, text, RED if result.failed else GREEN, 1)
-        except transfer.Cancelled:
-            self.post(r, tr('Cancelled'))
-        except Exception as e:
-            self.post(r, tr(str(e)) or type(e).__name__, RED)
+    def process(self, project, off=(), cams=(), accept=False):
+        """The one click: copy [cams], then the whole pipeline. [off]: paths
+        of recordings that are switched off; new ones are used."""
+        folder, s = self._project(project), self._settings
+        stages = (['copy'] if cams else []) + [
+            x for x in pipeline.STAGES if x != 'training' or s['train']]
+        run = {'project': folder.name, 'stages': stages, 'stage': stages[0], 'value': 0,
+               'text': '', 'report': None, 'status': 'running', 'cams': list(cams)}
 
-    def close(self):
-        self.cancel.set()
-        if self.worker and self.worker.is_alive():
-            # Let the worker leave the camera Wi-Fi and remove its profile.
-            self.worker.join(8)
-        self.destroy()
+        def report(stage, value, text):
+            if stage != run['stage']:
+                run.update(stage=stage, value=0, text='')
+            if value is not None:
+                run['value'] = max(value, run['value'])
+            run['text'] = text
+
+        def job():
+            self._run = run
+            job = None
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                if cams:
+                    self._copy(folder, cams, lambda v, t: report('copy', v, t))
+                picked = [pipeline.Source(**{k: v for k, v in x.items() if k != 'on'})
+                          for x in self.sources(project) if x['path'] not in off]
+                picked = [self._local(folder, x, report) for x in picked]
+                job = pipeline.Pipeline(folder, picked, pipeline.Options(
+                    quality=s['quality'], prompt=s['prompt'] or pipeline.MASK_PROMPT,
+                    train=s['train'], **s['advanced']), report, self._cancel.is_set)
+                run['report'] = job.run(accept)
+                run['status'] = 'done'
+                if not s['train']:
+                    self.open_spirula(project)
+            except pipeline.NeedsDecision:
+                run.update(status='decide', report=job.state['report'])
+            except BaseException:
+                run['status'] = 'stopped'
+                if job:
+                    run['report'] = job.state['report'] or None
+                raise
+        self._start('process', job)
+
+    def _local(self, folder, source, report):
+        """An Insta360 file on a memory card is copied to the project first."""
+        p = Path(source.path)
+        removable = ctypes.windll.kernel32.GetDriveTypeW(p.anchor) == 2
+        if source.kind != 'insta' or not removable:
+            return source
+        target = folder / 'Insta360' / p.name
+        size = p.stat().st_size
+        if not (target.exists() and target.stat().st_size == size):
+            if size > shutil.disk_usage(folder).free - 500_000_000:
+                raise transfer.TransferError('The disk is full')
+            target.parent.mkdir(exist_ok=True)
+            part, done = target.with_name(target.name + '.part'), 0
+            with open(p, 'rb') as a, open(part, 'wb') as b:
+                while chunk := a.read(8 << 20):
+                    if self._cancel.is_set():
+                        raise transfer.Cancelled()
+                    b.write(chunk)
+                    done += len(chunk)
+                    report('frames', None, f'{p.name}   {done / 1e9:.1f} / {size / 1e9:.1f} GB')
+            part.replace(target)
+        source.path = str(target)
+        return source
+
+    def _finish(self):
+        """Window closed: leave the camera Wi-Fi and end Spirula."""
+        self._cancel.set()
+        if self._worker:
+            self._worker.join(12)
+
+
+def main():
+    import webview
+    api = Api()
+    api._window = webview.create_window(
+        'KOSMOS 3D', str(asset('ui/index.html')), js_api=api, width=1280, height=860,
+        min_size=(480, 640), background_color='#0A0C0B')
+    german = api.settings()['language'] == 'de' or (
+        not api.settings()['language'] and windows_is_german())
+    webview.start(icon=str(asset('logo.ico')), localization={
+        'global.quitConfirmation':
+            'Es läuft noch etwas. Wirklich beenden? Später geht es an dieser Stelle weiter.' if german
+            else 'Something is still running. Quit anyway? It continues from here next time.'})
+    api._finish()
 
 
 if __name__ == '__main__':
@@ -326,8 +370,4 @@ if __name__ == '__main__':
         names = [name for name, _ in asyncio.run(transfer.find_cameras())]
         Path(sys.argv[2]).write_text(f'{wlan.description}\n{names}\n', encoding='utf-8')
         sys.exit()
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except (AttributeError, OSError):
-        pass
-    App().mainloop()
+    main()

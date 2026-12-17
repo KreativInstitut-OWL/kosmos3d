@@ -28,4 +28,11 @@ void main() {
     expect(GoProService.nearestShutter('1/480', [s['Auto']!]), isNull);
     expect(GoProService.nearestShutter('Auto', [s['1/400']!]), isNull);
   });
+
+  test('photo mode uses its own shutter steps', () {
+    const steps = GoProSettings.photoShutter;
+    final offered = steps.values.toList();
+    expect(GoProService.nearestShutter('1/480', offered, steps)?.$1, '1/500');
+    expect(GoProService.nearestShutter('1/60', offered, steps)?.$1, '1/125');
+  });
 }

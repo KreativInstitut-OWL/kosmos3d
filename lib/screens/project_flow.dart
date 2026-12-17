@@ -7,12 +7,14 @@ import '../services/gopro_service.dart';
 import '../services/capture_coordinator.dart';
 import '../services/capture_options.dart';
 import '../services/exposure_meter.dart';
+import '../services/insta360_service.dart';
 import '../services/system_settings_service.dart';
 import '../models/scan_project.dart';
 import '../services/project_service.dart';
 
 import 'capture_session.dart';
 import '../widgets/camera_bar.dart';
+import '../widgets/insta_card.dart';
 import '../widgets/gaussian_labs_qr.dart';
 
 /// New project / project settings on one page: name, cameras, preset, capture
@@ -92,6 +94,7 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
   }
 
   bool _metering = false;
+  String? _meterStatus;
 
   /// Auto before the scan, fixed during it: one camera takes a photo in auto
   /// exposure, its ISO x time is converted to the scan's shutter and locked
@@ -124,27 +127,36 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
       if (picked == null) return;
       id = picked;
     }
-    setState(() => _metering = true);
-    messenger.showSnackBar(
-      SnackBar(
-        duration: const Duration(seconds: 20),
-        content: AppText(
-          '{name}: test photo in auto mode, then reading its exposure…'
-              .replaceFirst('{name}', goPro.nameOf(id)),
-        ),
-      ),
-    );
+    final name = goPro.nameOf(id);
+    setState(() {
+      _metering = true;
+      _meterStatus = name;
+    });
     try {
-      final result = await goPro.meterExposure(id);
-      messenger.hideCurrentSnackBar();
+      final result = await goPro.meterExposure(
+        id,
+        onStatus: (status) {
+          if (mounted) setState(() => _meterStatus = status);
+        },
+      );
       if (!context.mounted) return;
-      final lock = LockedExposure.fromAuto(
+      // Auto exposure protects lamps and windows and leaves the room dark:
+      // start from the brightness the picture itself needs.
+      var stops = result.picture == null
+          ? 0.0
+          : await stopsToMidtone(result.picture!);
+      if (!context.mounted) return;
+      LockedExposure locked() => LockedExposure.fromAuto(
         result.exposure,
         video: _video,
         shutter: _s['Target Shutter'],
         fps: int.tryParse(_s['FPS'] ?? '') ?? 30,
-        shutterSteps: CaptureOptions.shutter,
+        shutterSteps: _video
+            ? CaptureOptions.shutter
+            : CaptureOptions.photoShutter,
+        stops: stops,
       );
+      var lock = locked();
       const balances = [
         '2300K', '2800K', '3200K', '4000K', '4500K', //
         '5000K', '5500K', '6000K', '6500K',
@@ -162,15 +174,42 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (result.thumbnail != null)
+                  if (result.picture != null)
                     ClipRRect(
                       borderRadius: BorderRadius.circular(12),
-                      child: Image.memory(
-                        result.thumbnail!,
-                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      child: ColorFiltered(
+                        colorFilter: brightnessFilter(lock.gain),
+                        child: Image.memory(
+                          result.picture!,
+                          width: double.maxFinite,
+                          fit: BoxFit.cover,
+                          cacheWidth: 900,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                        ),
                       ),
                     ),
-                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () => setLocal(() {
+                          stops -= 1;
+                          lock = locked();
+                        }),
+                        icon: const Icon(Icons.remove, size: 18),
+                        label: const AppText('Darker'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => setLocal(() {
+                          stops += 1;
+                          lock = locked();
+                        }),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const AppText('Brighter'),
+                      ),
+                    ],
+                  ),
                   AppText('Camera auto: ${lock.autoText}'),
                   const SizedBox(height: 4),
                   AppText(
@@ -178,10 +217,10 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
                     '${lock.shutter == null ? '' : ', ${lock.shutter}'}',
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  if (lock.shutter == null)
+                  if (lock.slowed)
                     const AppText(
-                      'Photo mode: ISO is fixed, the cameras still choose the shutter.',
-                      style: TextStyle(fontSize: 12),
+                      'Little light: the shutter is slower than planned. Walk slowly or add light.',
+                      style: TextStyle(fontSize: 12, color: Colors.orange),
                     ),
                   if (lock.clipped)
                     const AppText(
@@ -233,9 +272,11 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
         });
       }
     } catch (e) {
-      messenger.hideCurrentSnackBar();
       messenger.showSnackBar(
-        SnackBar(content: AppText('Light not measured: ${describeError(e)}')),
+        SnackBar(
+          duration: const Duration(seconds: 12),
+          content: AppText('Light not measured: ${describeError(e)}'),
+        ),
       );
     } finally {
       // Give the phone its normal network back.
@@ -268,7 +309,9 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsProvider>();
     final goPro = context.watch<GoProService>();
-    final cams = goPro.devices.where((d) => d.isConnected).length;
+    final cams =
+        goPro.devices.where((d) => d.isConnected).length + instaCount(context);
+    final name = _nameController.text.trim();
     final rigOnly = widget.rigOnly;
     final lastStep = rigOnly ? 1 : 2;
     // An existing project can be saved without cameras: its settings are
@@ -300,6 +343,8 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
           title: AppText(
             rigOnly
                 ? 'Settings for all cameras'
+                : name.isNotEmpty
+                ? name
                 : widget.project == null
                 ? settings.translate('new_project')
                 : 'Project settings',
@@ -390,7 +435,9 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
             steps: [
               if (!rigOnly)
                 Step(
-                  title: AppText(settings.translate('project_name')),
+                  title: AppText(
+                    name.isEmpty ? settings.translate('project_name') : name,
+                  ),
                   subtitle: AppText(
                     cams == 0
                         ? 'No camera connected'
@@ -402,8 +449,11 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
                     children: [
                       TextField(
                         controller: _nameController,
+                        onChanged: (_) => setState(() {}),
                         decoration: InputDecoration(
                           labelText: settings.translate('enter_project_name'),
+                          // Inside a step the raised label gets cut off.
+                          floatingLabelBehavior: FloatingLabelBehavior.never,
                           border: const OutlineInputBorder(),
                           hintText: 'e.g. Living Room Scan',
                         ),
@@ -601,9 +651,45 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
         label: const AppText('Measure light with camera auto'),
       ),
     ),
+    Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: OutlinedButton.icon(
+        onPressed: _metering
+            ? null
+            : () => setState(() {
+                _s['Target ISO Min'] = '100';
+                _s['Target ISO'] = '1600';
+                _s['Target Shutter'] = 'Auto';
+                _s['Target EV'] = '0';
+                _presetName = null;
+              }),
+        icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+        label: const AppText('Let the cameras decide (no Wi-Fi)'),
+      ),
+    ),
+    Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AppText(
+        'Measuring needs the camera Wi-Fi: Bluetooth can neither send the photo nor the values the camera chose. Without Wi-Fi every camera exposes by itself, so brightness can differ between cameras.',
+        style: TextStyle(color: context.ink(0.54), fontSize: 11),
+      ),
+    ),
+    if (_metering && _meterStatus != null)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: AppText(
+          _meterStatus!,
+          style: TextStyle(color: context.ink(0.7), fontSize: 12),
+        ),
+      ),
     _row('ISO min', 'Target ISO Min', CaptureOptions.iso, keepCamera),
     _row('ISO max', 'Target ISO', CaptureOptions.iso, keepCamera),
-    _row('Shutter', 'Target Shutter', CaptureOptions.shutter, keepCamera),
+    _row(
+      'Shutter',
+      'Target Shutter',
+      _video ? CaptureOptions.shutter : CaptureOptions.photoShutter,
+      keepCamera,
+    ),
     _row(
       'White balance',
       'Target White Balance',
@@ -614,7 +700,7 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
     _row('Color', 'Target Color', CaptureOptions.color, keepCamera),
     _row('Sharpness', 'Target Sharpness', CaptureOptions.sharpness, keepCamera),
     AppText(
-      'Sent over Bluetooth and read back (HERO10 and newer). Shutter steps depend on the frame rate and apply to video. For older cameras use the GoPro Labs QR.',
+      'Sent over Bluetooth and read back (HERO10 and newer). In video the shutter steps depend on the frame rate. For older cameras use the GoPro Labs QR.',
       style: TextStyle(color: context.ink(0.54), fontSize: 11),
     ),
     TextButton.icon(
@@ -793,7 +879,10 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
     for (final (key, options) in [
       ('Target ISO Min', CaptureOptions.iso),
       ('Target ISO', CaptureOptions.iso),
-      ('Target Shutter', CaptureOptions.shutter),
+      (
+        'Target Shutter',
+        _video ? CaptureOptions.shutter : CaptureOptions.photoShutter,
+      ),
       ('Target White Balance', CaptureOptions.whiteBalance),
       ('Target EV', CaptureOptions.ev),
       ('Target Color', CaptureOptions.color),
@@ -823,7 +912,9 @@ class _ProjectFlowScreenState extends State<ProjectFlowScreen> {
       await provider.setDefaultSettings(cameraSettings);
       if (!context.mounted) return;
       final adjusted = goPro.exposureAdjustments;
-      final cams = goPro.devices.where((d) => d.isConnected).length;
+      final cams =
+          goPro.devices.where((d) => d.isConnected).length +
+          (Insta360Service.instance?.count ?? 0);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 6),

@@ -895,8 +895,6 @@ const germanV2 = <String, String>{
   'Measured light': 'Gemessenes Licht',
   'Camera auto: {e}': 'Kamera-Automatik: {e}',
   'Locked for all cameras: {e}': 'Fest für alle Kameras: {e}',
-  'Photo mode: ISO is fixed, the cameras still choose the shutter.':
-      'Fotomodus: ISO ist fest, die Verschlusszeit wählen die Kameras weiter selbst.',
   'Outside ISO 100-6400: the scan will be darker or brighter than the test photo. Change the shutter or the light.':
       'Außerhalb von ISO 100-6400: Der Scan wird dunkler oder heller als das Testfoto. Verschlusszeit oder Licht ändern.',
   'White balance (fixed)': 'Weißabgleich (fest)',
@@ -904,6 +902,11 @@ const germanV2 = <String, String>{
       'Tageslicht 5500K, bewölkt 6500K, LED innen 4000K, warmes Licht 3200K.',
   'Use for all cameras': 'Für alle Kameras übernehmen',
   'Light not measured: {e}': 'Licht nicht gemessen: {e}',
+  'Setting the camera to photo, auto exposure':
+      'Kamera wird auf Foto und automatische Belichtung gestellt',
+  'Joining the camera Wi-Fi (up to 2 minutes; confirm if Android asks)':
+      'Verbinde mit dem Kamera-WLAN (bis zu 2 Minuten; bestätigen, falls Android fragt)',
+  'Taking the test photo': 'Testfoto wird gemacht',
   'The test photo was not found on the camera':
       'Das Testfoto wurde auf der Kamera nicht gefunden',
   'The camera did not return its file list':
@@ -937,4 +940,66 @@ const germanV2 = <String, String>{
   'Greyed out: not possible on {models}.':
       'Ausgegraut: mit {models} nicht möglich.',
   'Not possible on these cameras': 'Mit diesen Kameras nicht möglich',
+  'Add Insta360': 'Insta360 hinzufügen',
+  'Records together with the GoPros. Set resolution and exposure on the camera.':
+      'Nimmt zusammen mit den GoPros auf. Auflösung und Belichtung an der Kamera einstellen.',
+  'Connect': 'Verbinden',
+  'Disconnect': 'Trennen',
+  'Stop copying': 'Kopieren stoppen',
+  'Copy files': 'Dateien kopieren',
+  'Remove': 'Entfernen',
+  'Choose the Insta360': 'Insta360 auswählen',
+  'Copy into project': 'In Projekt kopieren',
+  'Create a project first': 'Zuerst ein Projekt anlegen',
+  '{n} files copied to Downloads/KOSMOS3D':
+      '{n} Dateien nach Downloads/KOSMOS3D kopiert',
+  'Searching for the Insta360': 'Suche die Insta360',
+  'Connecting. Confirm on the camera if it asks.':
+      'Verbinde. An der Kamera bestätigen, falls sie fragt.',
+  'Disconnecting': 'Trenne',
+  'Joining the Insta360 Wi-Fi': 'Verbinde mit dem Insta360-WLAN',
+  'Returning to Bluetooth': 'Zurück zu Bluetooth',
+  'No Insta360 found. Switch it on and close the Insta360 app.':
+      'Keine Insta360 gefunden. Einschalten und die Insta360-App schließen.',
+  'Insta360 not found. Switch it on or bring it closer.':
+      'Insta360 nicht gefunden. Einschalten oder näher herangehen.',
+  'The connection to the Insta360 was lost':
+      'Die Verbindung zur Insta360 ist abgebrochen',
+  'Tap to connect · hold to forget':
+      'Antippen zum Verbinden · halten zum Entfernen',
+  'Tap to add your Insta360 to the rig':
+      'Antippen, um deine Insta360 zum Rig hinzuzufügen',
+  'Reading the settings': 'Lese die Einstellungen',
+  'Applying the setting': 'Übernehme die Einstellung',
+  'Switching off': 'Schalte aus',
+  'Record': 'Aufnehmen',
+  'Darker': 'Dunkler',
+  'Brighter': 'Heller',
+  'Loading the test photo': 'Lade das Testfoto',
+  'Let the cameras decide (no Wi-Fi)': 'Kameras entscheiden lassen (ohne WLAN)',
+  'Measuring needs the camera Wi-Fi: Bluetooth can neither send the photo nor the values the camera chose. Without Wi-Fi every camera exposes by itself, so brightness can differ between cameras.':
+      'Das Messen braucht das Kamera-WLAN: Über Bluetooth kommen weder das Foto noch die gewählten Werte. Ohne WLAN belichtet jede Kamera selbst, die Helligkeit kann sich dann zwischen den Kameras unterscheiden.',
+  'Exposure control': 'Belichtungssteuerung',
+  'Separate exposure per lens': 'Belichtung je Linse',
+  'Lens guard': 'Linsenschutz',
+  'Self-timer (s)': 'Selbstauslöser (s)',
+  'Interval (s)': 'Intervall (s)',
+  'Duration (s)': 'Dauer (s)',
+  'FlowState stabilization': 'FlowState-Stabilisierung',
+  'PureVideo enhancement': 'PureVideo-Verbesserung',
+  'Photo resolution': 'Fotoauflösung',
+  'Aspect ratio': 'Seitenverhältnis',
+  'Speed': 'Geschwindigkeit',
+  'Lossless zoom': 'Verlustfreier Zoom',
+  'Filter': 'Filter',
+  'Burst': 'Serienbild',
+  'HDR photo': 'HDR-Foto',
+  'HDR photos': 'HDR-Fotos',
+  'Active HDR': 'Active HDR',
+  'Photo format': 'Fotoformat',
+  'On': 'An',
+  'Sent over Bluetooth and read back (HERO10 and newer). In video the shutter steps depend on the frame rate. For older cameras use the GoPro Labs QR.':
+      'Wird per Bluetooth gesendet und zurückgelesen (ab HERO10). Im Video hängen die Verschlusszeiten von der Bildrate ab. Für ältere Kameras den GoPro-Labs-QR nutzen.',
+  'Little light: the shutter is slower than planned. Walk slowly or add light.':
+      'Wenig Licht: Die Verschlusszeit ist länger als geplant. Langsam gehen oder mehr Licht machen.',
 };

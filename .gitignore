@@ -66,3 +66,7 @@ desktop.ini
 # Local build-time defaults (credentials). Never commit.
 /config/*.local.json
 build_log.txt
+
+# Insta360 SDK access (license: not public). Without it the app builds without the X6.
+/android/insta360.properties
+/desktop/insta/bin/

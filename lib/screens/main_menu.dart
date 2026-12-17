@@ -8,6 +8,7 @@ import '../providers/settings_provider.dart';
 import '../services/project_service.dart';
 import '../services/gopro_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/insta_card.dart';
 import '../widgets/glass_card.dart';
 import 'settings.dart';
 import 'project_flow.dart';
@@ -136,7 +137,8 @@ class _MainMenuScreenState extends State<MainMenuScreen> {
     final settings = context.watch<SettingsProvider>();
     final projects = context.watch<ProjectService>();
     final goPro = context.watch<GoProService>();
-    final connected = goPro.devices.where((d) => d.isConnected).length;
+    final connected =
+        goPro.devices.where((d) => d.isConnected).length + instaCount(context);
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     return SafeArea(

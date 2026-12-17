@@ -16,6 +16,7 @@ import '../models/camera_device.dart';
 import '../models/import_report.dart';
 import 'gopro_protocol.dart';
 import 'capture_coordinator.dart';
+import 'insta360_service.dart';
 import 'system_settings_service.dart';
 import 'media_inventory.dart';
 import 'gopro_setting_catalog.dart';
@@ -165,6 +166,31 @@ class GoProSettings {
     '1/1920': 24,
     '1/3200': 30,
     '1/3840': 31,
+  };
+
+  /// Photo mode has its own exposure IDs; the video ones above offer a single
+  /// meaningless value there. Found on HERO13 (2026-12): ISO max 24, ISO min
+  /// 75, shutter 146. EXIF of a photo at 24=1, 146=4: ISO 398, 1/996 s.
+  static const Map<String, int> photoIso = {
+    '100': 3,
+    '200': 2,
+    '400': 1,
+    '800': 0,
+    '1600': 5,
+    '3200': 4,
+  };
+  static const Map<String, int> photoShutter = {
+    'Auto': 0,
+    '1/125': 1,
+    '1/250': 2,
+    '1/500': 3,
+    '1/1000': 4,
+    '1/2000': 5,
+  };
+  static const photoExposure = {
+    13: (24, photoIso),
+    102: (75, photoIso),
+    145: (146, photoShutter),
   };
   static const Map<String, int> whiteBalance = {
     'Auto': 0,
@@ -376,10 +402,11 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     exposureAdjusted.clear();
     await stopAllPreviews();
     await capture.prepare(
-      devices
-          .where((d) => d.isConnected)
-          .map((d) => _GoProRigCamera(this, d.id))
-          .toList(),
+      [
+        for (final d in devices)
+          if (d.isConnected) _GoProRigCamera(this, d.id),
+        ?Insta360Service.instance?.rigCamera,
+      ],
       mode,
       settings,
     );
@@ -887,14 +914,20 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
   // ─── MODE SWITCHING ────────────────────────────────────────
 
   Future<void> requestExternalControl(String id) async {
-    final response = await _protocol(id).exchange(
-      'command',
-      [0xF1, 0x69, 8, 2],
-      protobuf: true,
-      responseAction: 0xE9,
-    );
-    if (decodeProto(response.sublist(2))[1]?.first != 1) {
-      throw StateError('Camera $id denied external control');
+    // A camera still busy with its last action says no for a moment, so one
+    // refusal must not stop the whole rig.
+    for (var attempt = 1; ; attempt++) {
+      final response = await _protocol(id).exchange(
+        'command',
+        [0xF1, 0x69, 8, 2],
+        protobuf: true,
+        responseAction: 0xE9,
+      );
+      if (decodeProto(response.sublist(2))[1]?.first == 1) return;
+      if (attempt == 5) {
+        throw StateError('${nameOf(id)} denied external control');
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
     }
   }
 
@@ -966,15 +999,16 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
   /// Light metering before a scan: the camera takes one photo in auto
   /// exposure, the app reads the ISO and exposure time it chose from the
   /// photo's EXIF (first 256 KB over the camera Wi-Fi). Returns them with a
-  /// thumbnail URL of the shot (valid while the phone is on this camera's
-  /// Wi-Fi). The test photo stays on the card; project imports skip it
+  /// small picture of the shot. The test photo stays on the card; project imports skip it
   /// because it was taken before the capture session opened.
-  Future<({AutoExposure exposure, Uint8List? thumbnail})> meterExposure(
-    String id,
-  ) async {
+  Future<({AutoExposure exposure, Uint8List? picture})> meterExposure(
+    String id, {
+    void Function(String status)? onStatus,
+  }) async {
     if (capture.active || capture.busy || _isSyncingMedia) {
       throw StateError('Stop capture and transfers first');
     }
+    onStatus?.call('Setting the camera to photo, auto exposure');
     await stopAllPreviews();
     await _ensureProControls(id);
     // Standard output: no SuperPhoto/HDR processing hiding the exposure.
@@ -994,6 +1028,8 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       await _applyExposure(id, {
         'Target ISO Min': '100',
         'Target ISO': '3200',
+        // A shutter left fixed on the camera would make this no auto photo.
+        'Target Shutter': 'Auto',
         'Target EV': '0',
       });
     } catch (e) {
@@ -1001,6 +1037,9 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     }
     // Wi-Fi first: comparing the file list before and after the shot finds
     // the test photo for certain, whatever else is on the card.
+    onStatus?.call(
+      'Joining the camera Wi-Fi (up to 2 minutes; confirm if Android asks)',
+    );
     await joinCameraWifi(id);
     const ip = '10.5.5.9';
     final listing = await fetchMediaList(ip);
@@ -1011,6 +1050,9 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     if (await _status(id, 89) != 16) {
       throw StateError('The camera left photo mode. Try again.');
     }
+    onStatus?.call('Taking the test photo');
+    // Let the auto exposure settle after the mode change.
+    await Future<void>.delayed(const Duration(seconds: 2));
     await triggerShutter(id);
     ({String path, int created})? photo;
     try {
@@ -1043,24 +1085,23 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     if (exposure == null) {
       throw StateError('The test photo has no exposure data (EXIF)');
     }
-    // Preview over the same connection as the EXIF read (an image widget
-    // would go over the phone's normal network and not reach the camera).
-    Uint8List? thumbnail;
+    // The preview is inside the bytes already loaded. (The camera's own
+    // thumbnail request came back without a usable picture on HERO13.)
+    // It is tiny, so try the whole photo for a sharp one first.
+    onStatus?.call('Loading the test photo');
+    Uint8List? picture;
     try {
-      final t = await http
-          .get(
-            Uri.http('$ip:8080', '/gopro/media/thumbnail', {
-              'path': photo.path,
-            }),
-          )
-          .timeout(const Duration(seconds: 10));
-      if (t.statusCode == 200 && t.bodyBytes.isNotEmpty) {
-        thumbnail = t.bodyBytes;
-      }
+      final full = await http
+          .get(Uri.parse('http://$ip:8080/videos/DCIM/${photo.path}'))
+          .timeout(const Duration(seconds: 20));
+      if (full.statusCode == 200) picture = full.bodyBytes;
     } catch (e) {
-      debugPrint('Test photo preview not loaded: $e');
+      debugPrint('Full test photo not loaded: $e');
     }
-    return (exposure: exposure, thumbnail: thumbnail);
+    return (
+      exposure: exposure,
+      picture: picture ?? readExifThumbnail(response.bodyBytes),
+    );
   }
 
   Future<void> setVideoMode(String id) => _selectMode(id, 12);
@@ -1109,6 +1150,9 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       13: 'ISO max',
       102: 'ISO min',
       145: 'Shutter',
+      24: 'ISO max',
+      75: 'ISO min',
+      146: 'Shutter',
       115: 'White balance',
       116: 'Color',
       117: 'Sharpness',
@@ -2522,6 +2566,7 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
           24,
           26,
           75,
+          146,
           96,
           97,
         ]) {
@@ -2688,8 +2733,22 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       exposureSkipped[id] = skipped;
       return;
     }
-    for (final (key, name, map) in wanted) {
-      final value = map[settings[name]]!;
+    var photo = false;
+    try {
+      photo = (await _capabilities(id, 146)).length > 1;
+    } on GoProRejected {
+      // Older camera without the photo IDs.
+    }
+    for (var (key, name, map) in wanted) {
+      var wish = settings[name]!;
+      if (photo && GoProSettings.photoExposure.containsKey(key)) {
+        (key, map) = GoProSettings.photoExposure[key]!;
+        if (wish == '6400') {
+          wish = '3200'; // highest ISO for photos
+          adjusted.add('ISO 6400 → 3200');
+        }
+      }
+      final value = map[wish] ?? -1;
       // One query per ID: a camera may reject a query naming an unknown ID.
       var offered = const <int>[];
       try {
@@ -2697,15 +2756,18 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       } on GoProRejected {
         offered = const <int>[];
       }
-      if (offered.isEmpty) {
+      // A single other value means: not adjustable now, e.g. EV while ISO and
+      // shutter are fixed.
+      if (offered.isEmpty ||
+          (offered.length == 1 && !offered.contains(value))) {
         skipped.add(name.replaceFirst('Target ', ''));
         continue;
       }
-      if (!offered.contains(value) && key == 145) {
+      if (!offered.contains(value) && (key == 145 || key == 146)) {
         // Shutter steps follow the frame rate (1/480 at 30 fps, 1/400 at
         // 25 fps): take the offered time closest to the target instead of
         // refusing to start the project.
-        final nearest = nearestShutter(settings[name]!, offered);
+        final nearest = nearestShutter(wish, offered, map);
         if (nearest != null) {
           adjusted.add('Shutter ${settings[name]} → ${nearest.$1}');
           await _writeSetting(id, key, nearest.$2);
@@ -2740,7 +2802,11 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
 
   /// The offered fixed shutter (label, value) closest to [wanted] on a log
   /// scale, or null when the camera offers none (e.g. only Auto).
-  static (String, int)? nearestShutter(String wanted, List<int> offered) {
+  static (String, int)? nearestShutter(
+    String wanted,
+    List<int> offered, [
+    Map<String, int> steps = GoProSettings.shutter,
+  ]) {
     double? seconds(String label) {
       final m = RegExp(r'^1/(\d+)$').firstMatch(label);
       return m == null ? null : 1 / int.parse(m.group(1)!);
@@ -2750,7 +2816,7 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     if (target == null) return null;
     (String, int)? best;
     var bestDistance = double.infinity;
-    for (final e in GoProSettings.shutter.entries) {
+    for (final e in steps.entries) {
       final s = seconds(e.key);
       if (s == null || !offered.contains(e.value)) continue;
       final d = (math.log(s) - math.log(target)).abs();
@@ -3031,10 +3097,14 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
       return null;
     }
 
-    final max = name(13, GoProSettings.iso), min = name(102, GoProSettings.iso);
+    final photo = v[144] == 16;
+    final iso = photo ? GoProSettings.photoIso : GoProSettings.iso;
+    final max = name(photo ? 24 : 13, iso), min = name(photo ? 75 : 102, iso);
     final parts = [
       if (max != null) min == null || min == max ? 'ISO $max' : 'ISO $min-$max',
-      ?name(145, GoProSettings.shutter),
+      ?(photo
+          ? name(146, GoProSettings.photoShutter)
+          : name(145, GoProSettings.shutter)),
       ?name(115, GoProSettings.whiteBalance),
       if (name(118, GoProSettings.ev) case final ev?) 'EV $ev',
       ?name(116, GoProSettings.color),
@@ -3051,6 +3121,8 @@ class GoProService extends ChangeNotifier implements CameraServiceInterface {
     try {
       _panelSettings[id] = await readSettingValues(id, [
         83,
+        144,
+        for (final e in GoProSettings.photoExposure.values) e.$1,
         for (final e in GoProSettings.exposure) e.$1,
       ]);
     } catch (_) {}

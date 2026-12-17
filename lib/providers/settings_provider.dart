@@ -137,6 +137,7 @@ class SettingsProvider extends ChangeNotifier {
         'Orientation': 'Portrait',
         'Target ISO Min': '100',
         'Target ISO': '200',
+        'Target Shutter': 'Auto',
         'Target White Balance': '5500K',
         'Target Color': 'Flat',
         'Guidance':
@@ -155,6 +156,7 @@ class SettingsProvider extends ChangeNotifier {
         'Orientation': 'Portrait',
         'Target ISO Min': '100',
         'Target ISO': '800',
+        'Target Shutter': 'Auto',
         'Target White Balance': '4000K',
         'Target Color': 'Flat',
         'Guidance':
@@ -173,6 +175,7 @@ class SettingsProvider extends ChangeNotifier {
         'Orientation': 'Portrait',
         'Target ISO Min': '100',
         'Target ISO': '400',
+        'Target Shutter': 'Auto',
         'Target White Balance': '5500K',
         'Target Sharpness': 'Low',
         'Guidance':

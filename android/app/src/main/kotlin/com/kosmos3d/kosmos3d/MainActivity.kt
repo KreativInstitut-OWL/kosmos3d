@@ -17,7 +17,9 @@ import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     private val cameraWifi by lazy { CameraWifi(this) }
+    private var insta: InstaCamera? = null
     override fun onDestroy() {
+        insta?.close()
         cameraWifi.release()
         super.onDestroy()
     }
@@ -28,6 +30,7 @@ class MainActivity : FlutterActivity() {
         flutterEngine.platformViewsController.registry.registerViewFactory(
             "kosmos/gopro_preview", GoProPreviewFactory(flutterEngine.dartExecutor.binaryMessenger)
         )
+        insta = InstaCamera(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "kosmos/insta360"))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "joinCameraWifi" -> cameraWifi.join(call.argument<String>("ssid") ?: "", call.argument<String>("password") ?: "", result)

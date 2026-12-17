@@ -335,14 +335,47 @@ PAIR_HELP = ('Pair it once with this PC: on the camera open Preferences > Wirele
              'try again. Close the phone app first.')
 
 
+UNSTABLE = ('The Bluetooth connection keeps dropping. Move the camera closer to the PC, '
+            'or switch it off and on.')
 NO_ANSWER = ('The camera did not accept the connection. Switch it on and close the KOSMOS app '
              'on the phone. First time with this PC: open Preferences > Wireless Connections > '
              'Connect Device (Pair Device) on the camera and leave that screen open.')
 
 
-async def find_cameras(seconds=10):
+async def _restart_bluetooth():
+    """Switches the PC's Bluetooth off and on. Some adapters stop hearing any
+    device after a failed connection. Not done while a Bluetooth mouse,
+    keyboard or headset is connected, because it would drop out."""
+    from winrt.windows.devices.bluetooth import (
+        BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice)
+    from winrt.windows.devices.enumeration import DeviceInformation
+    from winrt.windows.devices.radios import Radio, RadioKind, RadioState
+    for kind in (BluetoothLEDevice, BluetoothDevice):
+        selector = kind.get_device_selector_from_connection_status(
+            BluetoothConnectionStatus.CONNECTED)
+        if len(await DeviceInformation.find_all_async_aqs_filter(selector)):
+            return False
+    for radio in await Radio.get_radios_async():
+        if radio.kind == RadioKind.BLUETOOTH and radio.state == RadioState.ON:
+            try:
+                await radio.set_state_async(RadioState.OFF)
+                await asyncio.sleep(3)
+            finally:
+                await radio.set_state_async(RadioState.ON)
+            await asyncio.sleep(4)
+            return True
+    return False
+
+
+async def find_cameras(seconds=20):
     from bleak import BleakScanner
     found = await BleakScanner.discover(timeout=seconds, return_adv=True)
+    if not found:  # silence from every device around: the adapter hangs
+        try:
+            if await _restart_bluetooth():
+                found = await BleakScanner.discover(timeout=seconds, return_adv=True)
+        except Exception:
+            pass  # searching again by hand still works
     cams = {}
     for device, adv in found.values():
         name = adv.local_name or device.name or ''
@@ -356,43 +389,58 @@ class CameraBle:
 
     def __init__(self, device):
         from bleak import BleakClient
+        self.device = device
         self.client = BleakClient(device, timeout=20)
         self.reply = asyncio.Queue()
         self.alive = None
 
     async def __aenter__(self):
-        try:
-            for attempt in range(3):
-                try:
-                    # A sleeping camera wakes on the first try and often only
-                    # answers the next one.
-                    await self.client.connect()
-                    break
-                except Exception:
-                    if attempt == 2:
-                        raise
-                    await asyncio.sleep(2)
+        from bleak import BleakClient
+        started, tries, reached = time.monotonic(), 0, False
+        while True:
+            # Cameras often drop the link in the moment it is made, several
+            # times in a row, and then accept it. A sleeping one wakes on the
+            # first try. So: again, until it holds.
+            tries += 1
             try:
-                await self.client.pair()
-            except Exception:
-                pass  # already paired, or the read below explains it
-            try:
-                ssid = await self.client.read_gatt_char(_uuid('0002'))
-                password = await self.client.read_gatt_char(_uuid('0003'))
-                await self.client.start_notify(
-                    _uuid('0073'), lambda _, data: self.reply.put_nowait(bytes(data)))
+                await self.client.connect()
+                reached = True
+                await self._open()
+                break
             except Exception as e:
-                raise TransferError(PAIR_HELP) from e
-            self.ssid = ssid.decode().rstrip('\0')
-            self.password = password.decode().rstrip('\0')
-        except TransferError:
-            await self._drop()
-            raise
-        except Exception as e:
-            await self._drop()
-            raise TransferError(NO_ANSWER) from e
+                await self._drop()
+                if time.monotonic() - started > (60 if reached else 45) or tries >= 15:
+                    if not reached:
+                        raise TransferError(NO_ANSWER) from e
+                    raise TransferError(UNSTABLE if await self._paired() else PAIR_HELP) from e
+                await asyncio.sleep(1)
+                self.client = BleakClient(self.device, timeout=20)
         self.alive = asyncio.create_task(self._keep_alive())
         return self
+
+    async def _open(self):
+        """Reads the Wi-Fi name and password; pairs when the camera asks."""
+        try:
+            ssid = await self.client.read_gatt_char(_uuid('0002'))
+        except Exception:
+            if not self.client.is_connected:
+                raise
+            await self.client.pair()
+            ssid = await self.client.read_gatt_char(_uuid('0002'))
+        password = await self.client.read_gatt_char(_uuid('0003'))
+        await self.client.start_notify(
+            _uuid('0073'), lambda _, data: self.reply.put_nowait(bytes(data)))
+        self.ssid = ssid.decode().rstrip('\0')
+        self.password = password.decode().rstrip('\0')
+
+    async def _paired(self):
+        try:
+            from winrt.windows.devices.bluetooth import BluetoothLEDevice
+            d = await BluetoothLEDevice.from_bluetooth_address_async(
+                int(self.device.address.replace(':', ''), 16))
+            return bool(d and d.device_information.pairing.is_paired)
+        except Exception:
+            return False
 
     async def __aexit__(self, *_):
         if self.alive:
@@ -458,9 +506,11 @@ def plan(files, root, project, camera):
 
 
 def copy_files(api, todo, report, cancelled, rejoin=lambda: None):
-    """Downloads with resume; [report](done bytes, total bytes, text)."""
+    """Downloads with resume; [report](done bytes, total bytes, text). The
+    camera gives no size for photo series: then files are counted instead."""
     result = Result()
-    total = sum(f.size for f, _ in todo)
+    sized = all(f.size for f, _ in todo)
+    total = sum(f.size for f, _ in todo) if sized else len(todo)
     started, base = time.monotonic(), 0
     received = [0]
     last = [0.0]
@@ -482,7 +532,7 @@ def copy_files(api, todo, report, cancelled, rejoin=lambda: None):
                     speed = received[0] / max(now - started, .1) / 1e6
                     part = path.with_name(path.name + '.part')
                     have = part.stat().st_size if part.exists() else 0
-                    report(base + have, total, f'{i}/{len(todo)}  {f.name}  {speed:.0f} MB/s')
+                    report(base + have if sized else i - 1, total, f'{i}/{len(todo)}  {f.name}  {speed:.0f} MB/s')
             error = None
             for attempt in range(6):
                 try:
@@ -502,7 +552,7 @@ def copy_files(api, todo, report, cancelled, rejoin=lambda: None):
                 result.failed.append(f'{f.name}: {error}')
             else:
                 result.copied += 1
-            base += f.size
+            base += f.size if sized else 1
             report(base, total, f'{i}/{len(todo)}')
     finally:
         stop.set()

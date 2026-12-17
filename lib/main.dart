@@ -11,6 +11,7 @@ import 'theme/app_theme.dart';
 import 'screens/main_menu.dart';
 import 'providers/settings_provider.dart';
 import 'services/gopro_service.dart';
+import 'services/insta360_service.dart';
 import 'services/project_service.dart';
 import 'services/trajectory_service.dart';
 import 'services/upload_service.dart';
@@ -28,6 +29,8 @@ Future<void> main() async {
       providers: [
         ChangeNotifierProvider(create: (_) => SettingsProvider()),
         ChangeNotifierProvider(create: (_) => GoProService()),
+        // Created at once: the rig in GoProService uses it without a context.
+        ChangeNotifierProvider(lazy: false, create: (_) => Insta360Service()),
         ChangeNotifierProvider(create: (_) => ProjectService()),
         ChangeNotifierProvider(create: (_) => OrientationService()),
         ChangeNotifierProvider(create: (_) => TrajectoryService()),

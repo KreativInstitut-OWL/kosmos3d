@@ -49,7 +49,36 @@ Uint8List jpeg({
   ]);
 }
 
+/// Big-endian EXIF like a GoPro's: empty IFD0 linking to an IFD1 thumbnail.
+Uint8List withThumbnail(List<int> thumb, {int? length}) {
+  List<int> u16(int v) => [v >> 8, v & 255];
+  List<int> u32(int v) => [...u16(v >> 16), ...u16(v & 65535)];
+  final t = [
+    0x4D, 0x4D, ...u16(42), ...u32(8), //
+    ...u16(0), ...u32(14), // IFD0: no entries, next IFD at 14
+    ...u16(2),
+    ...u16(0x201), ...u16(4), ...u32(1), ...u32(44),
+    ...u16(0x202), ...u16(4), ...u32(1), ...u32(length ?? thumb.length),
+    ...u32(0),
+    ...thumb,
+  ];
+  final app1 = [...'Exif'.codeUnits, 0, 0, ...t];
+  return Uint8List.fromList([
+    0xFF, 0xD8, 0xFF, 0xE1, ...u16(app1.length + 2), ...app1, //
+    0xFF, 0xDA, 0, 2,
+  ]);
+}
+
 void main() {
+  test('finds the picture embedded in the photo', () {
+    const thumb = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9];
+    expect(readExifThumbnail(withThumbnail(thumb)), thumb);
+    // Cut off, not a JPEG, or no second directory: no picture, no crash.
+    expect(readExifThumbnail(withThumbnail(thumb, length: 900)), isNull);
+    expect(readExifThumbnail(withThumbnail([1, 2, 3, 4, 5])), isNull);
+    expect(readExifThumbnail(jpeg(iso: 400, num: 1, den: 120)), isNull);
+  });
+
   test('reads ISO and exposure time, both byte orders', () {
     expect(readExifExposure(jpeg(iso: 400, num: 1, den: 120)), (
       iso: 400,
@@ -92,12 +121,15 @@ void main() {
     expect((lock.iso, lock.shutter), ('200', '1/60'));
   });
 
-  test('photo: ISO fixed at the auto value, too dark flagged', () {
-    final photo = LockedExposure.fromAuto((
-      iso: 320,
-      seconds: 1 / 50,
-    ), video: false);
-    expect((photo.iso, photo.shutter), ('400', null));
+  test('photo: ISO and shutter fixed, too dark flagged', () {
+    // ISO 320 at 1/60 is ISO 1333 at 1/250, the slowest without blur.
+    final photo = LockedExposure.fromAuto(
+      (iso: 320, seconds: 1 / 60),
+      video: false,
+      shutter: 'Auto',
+      shutterSteps: CaptureOptions.photoShutter,
+    );
+    expect((photo.iso, photo.shutter), ('1600', '1/250'));
     final dark = LockedExposure.fromAuto(
       (iso: 6400, seconds: 1 / 15),
       video: true,
@@ -105,5 +137,31 @@ void main() {
       shutterSteps: CaptureOptions.shutter,
     );
     expect((dark.iso, dark.clipped), ('6400', true));
+    expect((dark.shutter, dark.slowed), ('1/60', true));
+    // ISO 1600 at 1/30 needs 25600 at 1/480; ISO 6400 is enough at 1/120.
+    final dim = LockedExposure.fromAuto(
+      (iso: 1600, seconds: 1 / 30),
+      video: true,
+      shutter: '1/480',
+      shutterSteps: CaptureOptions.shutter,
+    );
+    expect((dim.iso, dim.shutter, dim.clipped), ('6400', '1/120', false));
+  });
+
+  test('a dark room with lamps is exposed brighter', () {
+    Uint8List pixels(int room, int lamps) => Uint8List.fromList([
+      for (var i = 0; i < 100; i++)
+        for (var c = 0; c < 4; c++) c == 3 ? 255 : (i < lamps ? 255 : room),
+    ]);
+    expect(stopsFromPixels(pixels(30, 5)), closeTo(3.7, 0.4));
+    expect(stopsFromPixels(pixels(100, 5)), 0);
+    final lock = LockedExposure.fromAuto(
+      (iso: 400, seconds: 1 / 960),
+      video: true,
+      shutter: '1/480',
+      stops: 3,
+    );
+    expect(lock.iso, '1600');
+    expect(lock.gain, closeTo(8, 0.1));
   });
 }

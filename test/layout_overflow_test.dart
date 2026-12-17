@@ -17,6 +17,7 @@ import 'package:kosmos3d/screens/rig_settings_screen.dart';
 import 'package:kosmos3d/screens/qr_config_screen.dart';
 import 'package:kosmos3d/screens/camera_networks_screen.dart';
 import 'package:kosmos3d/services/gopro_service.dart';
+import 'package:kosmos3d/services/insta360_service.dart';
 import 'package:kosmos3d/services/project_service.dart';
 import 'package:kosmos3d/services/cloud_storage_service.dart';
 import 'package:kosmos3d/services/upload_service.dart';
@@ -73,6 +74,14 @@ Future<void> _pump(
         ChangeNotifierProvider(create: (_) => OrientationService()),
         ChangeNotifierProvider(create: (_) => RigGeometryService()),
         ChangeNotifierProvider(create: (_) => LidarService()),
+        ChangeNotifierProvider(
+          create: (_) => Insta360Service()
+            ..available = true
+            ..connected = true
+            ..model = 'Insta360 X6'
+            ..battery = 100
+            ..freeBytes = 512000000000,
+        ),
       ],
       child: MaterialApp(
         builder: (context, w) => MediaQuery(

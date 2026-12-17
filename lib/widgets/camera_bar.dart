@@ -11,7 +11,9 @@ import '../screens/rig_settings_screen.dart';
 import '../screens/settings.dart' show HotspotDialog;
 import '../services/capture_coordinator.dart';
 import '../services/gopro_service.dart';
+import '../services/insta360_service.dart';
 import 'camera_live_monitor.dart';
+import 'insta_card.dart';
 
 /// The rig's cameras in one row: "Connect cameras" on the left, then each
 /// connected camera (tap for its panel) or "No camera connected".
@@ -25,6 +27,8 @@ class CameraBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final goPro = context.watch<GoProService>();
     final cams = goPro.devices.where((d) => d.isConnected).toList();
+    final insta = context.watch<Insta360Service?>();
+    final hasInsta = insta?.connected ?? false;
     final primary = Theme.of(context).primaryColor;
     final ink = dark ? Colors.white : Theme.of(context).colorScheme.onSurface;
     return SizedBox(
@@ -61,7 +65,7 @@ class CameraBar extends StatelessWidget {
                 onPressed: () => showAllCamerasSheet(context),
               ),
             ),
-          if (cams.isEmpty)
+          if (cams.isEmpty && !hasInsta)
             Center(
               child: AppText(
                 'No camera connected',
@@ -90,6 +94,17 @@ class CameraBar extends StatelessWidget {
                 side: BorderSide(color: primary.withValues(alpha: 0.35)),
                 onPressed: () => showCameraSheet(context, cam.id),
               ),
+            ),
+          if (hasInsta)
+            ActionChip(
+              avatar: Icon(Icons.threesixty, size: 16, color: primary),
+              label: Text(
+                '${insta!.name ?? 'Insta360'}  ${insta.battery ?? '-'}%',
+                style: TextStyle(fontSize: 12, color: ink),
+              ),
+              backgroundColor: ink.withValues(alpha: 0.06),
+              side: BorderSide(color: primary.withValues(alpha: 0.35)),
+              onPressed: () => showInstaSheet(context),
             ),
         ],
       ),
@@ -181,11 +196,12 @@ class _AllCamerasPanelState extends State<AllCamerasPanel> {
   Widget build(BuildContext context) {
     final goPro = context.watch<GoProService>();
     final cams = goPro.devices.where((d) => d.isConnected).toList();
+    final insta = context.watch<Insta360Service?>();
     final locating =
         cams.isNotEmpty && cams.every((c) => goPro.isLocating(c.id));
-    final recording = cams.any(
-      (c) => goPro.statusOf(c.id)[10] == 1 || c.isRecording,
-    );
+    final recording =
+        cams.any((c) => goPro.statusOf(c.id)[10] == 1 || c.isRecording) ||
+        (insta?.recording ?? false);
     final primary = Theme.of(context).primaryColor;
 
     Widget button(
@@ -232,12 +248,15 @@ class _AllCamerasPanelState extends State<AllCamerasPanel> {
       children: [
         if (widget.showHeader) ...[
           AppText(
-            'All cameras (${cams.length})',
+            'All cameras (${cams.length + (insta?.count ?? 0)})',
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 4),
           AppText(
-            cams.map((c) => c.displayName).join(' · '),
+            [
+              ...cams.map((c) => c.displayName),
+              if (insta?.connected ?? false) insta!.name ?? 'Insta360',
+            ].join(' · '),
             style: TextStyle(color: Theme.of(context).hintColor, fontSize: 12),
           ),
           const SizedBox(height: 12),
@@ -258,7 +277,14 @@ class _AllCamerasPanelState extends State<AllCamerasPanel> {
             button(
               Icons.stop_circle_outlined,
               'Stop recording',
-              () => _all('Stop recording', (g) => g.stopAllRecording()),
+              () => _all(
+                'Stop recording',
+                (g) async => [
+                  ...await g.stopAllRecording(),
+                  if (insta?.recording ?? false)
+                    if (!await insta!.record(false)) 'Insta360: ${insta.error}',
+                ],
+              ),
               on: recording,
               color: Colors.redAccent,
             ),
@@ -315,7 +341,11 @@ class _AllCamerasPanelState extends State<AllCamerasPanel> {
                 'Power off all',
                 (g) async {
                   final f = await g.stopAllRecording();
-                  return f + await g.forAllCameras(g.powerDown);
+                  final failed = f + await g.forAllCameras(g.powerDown);
+                  if ((insta?.connected ?? false) && !await insta!.powerOff()) {
+                    failed.add('Insta360: ${insta.error}');
+                  }
+                  return failed;
                 },
                 confirm:
                     'Stops any recording, then switches every camera off. '

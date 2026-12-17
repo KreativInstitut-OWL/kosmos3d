@@ -4,11 +4,13 @@ import 'rig_settings_screen.dart';
 import 'rig_control_screen.dart';
 import 'package:flutter/material.dart';
 import '../widgets/camera_bar.dart';
+import '../widgets/insta_card.dart';
 import 'package:provider/provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../models/camera_device.dart';
 import '../widgets/glass_card.dart';
 import '../services/gopro_service.dart';
+import '../services/insta360_service.dart';
 import '../services/system_settings_service.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/gopro_media_transfer_dialog.dart';
@@ -45,7 +47,11 @@ class _DeviceManagerScreenState extends State<DeviceManagerScreen> {
   Future<void> _connectAll(GoProService goPro) async {
     setState(() => _connectingAll = true);
     try {
+      final insta = context.read<Insta360Service?>();
       final failures = await goPro.connectAll();
+      if (insta != null && insta.known && !insta.connected) {
+        if (!await insta.connect()) failures.add('Insta360: ${insta.error}');
+      }
       if (mounted && failures.isNotEmpty) {
         ScaffoldMessenger.of(
           context,
@@ -206,6 +212,11 @@ class _DeviceManagerScreenState extends State<DeviceManagerScreen> {
                   ],
                 ),
               ),
+            if (cameras.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: InstaCard(),
+              ),
             // ─── Camera List ───
             Expanded(
               child: cameras.isEmpty
@@ -275,7 +286,10 @@ class _DeviceManagerScreenState extends State<DeviceManagerScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
                       children: [
                         // ─── All connected cameras at once ───
-                        if (cameras.where((c) => c.isConnected).length > 1)
+                        if (cameras.any((c) => c.isConnected) &&
+                            cameras.where((c) => c.isConnected).length +
+                                    instaCount(context) >
+                                1)
                           const Card(
                             margin: EdgeInsets.only(bottom: 12),
                             child: Padding(
@@ -438,6 +452,7 @@ class _DeviceManagerScreenState extends State<DeviceManagerScreen> {
                           ),
                         for (final cam in cameras)
                           _buildCameraCard(context, cam, goPro, settings),
+                        const InstaCard(),
                       ],
                     ),
             ),

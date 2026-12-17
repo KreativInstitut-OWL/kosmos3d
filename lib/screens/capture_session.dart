@@ -14,11 +14,13 @@ import '../models/scan_project.dart';
 import '../models/capture_point.dart';
 import '../providers/settings_provider.dart';
 import '../services/gopro_service.dart';
+import '../services/insta360_service.dart';
 import '../services/rig_sets.dart';
 import '../services/capture_coordinator.dart';
 import '../services/project_service.dart';
 import '../services/trajectory_service.dart';
 import '../services/orientation_service.dart';
+import '../widgets/insta_card.dart';
 import '../widgets/gopro_media_transfer_dialog.dart';
 
 import '../widgets/camera_live_monitor.dart';
@@ -195,6 +197,13 @@ class _CaptureSessionScreenState extends State<CaptureSessionScreen>
     try {
       for (final id in _goPro.capture.cameraIds) {
         try {
+          if (id == 'insta360') {
+            final insta = Insta360Service.instance!;
+            if (!insta.connected && !await insta.connect()) {
+              failures.add('Insta360: ${insta.error}');
+            }
+            continue;
+          }
           await _goPro.disconnectDevice(id);
           await _goPro.connectToDevice(id);
         } catch (e) {
@@ -754,7 +763,7 @@ class _CaptureSessionScreenState extends State<CaptureSessionScreen>
                       children: [
                         _buildBottomStat(
                           Icons.camera_alt,
-                          '${connectedCams.length}',
+                          '${connectedCams.length + instaCount(context)}',
                           'Cams',
                         ),
                         _buildBottomStat(

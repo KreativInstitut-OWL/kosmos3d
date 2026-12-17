@@ -13,7 +13,7 @@ library;
 const keepCamera = 'Camera preset';
 
 /// Set by the build: --dart-define=APP_VERSION=... --dart-define=APP_BUILD=...
-const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.7.3');
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.8.0');
 const appBuild = String.fromEnvironment('APP_BUILD', defaultValue: 'dev');
 
 class CaptureOptions {
@@ -47,6 +47,11 @@ class CaptureOptions {
     keepCamera, 'Auto', '1/24', '1/25', '1/30', '1/48', '1/50', '1/60', //
     '1/96', '1/100', '1/120', '1/192', '1/200', '1/240', '1/384', '1/400',
     '1/480', '1/800', '1/960', '1/1600', '1/1920', '1/3200', '1/3840',
+  ];
+
+  /// Shutter steps for photos; they do not depend on a frame rate.
+  static const photoShutter = [
+    keepCamera, 'Auto', '1/125', '1/250', '1/500', '1/1000', '1/2000', //
   ];
   static const whiteBalance = [
     keepCamera, 'Auto', '2300K', '2800K', '3200K', '4000K', '4500K', //
